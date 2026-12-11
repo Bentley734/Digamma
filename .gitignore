@@ -1,0 +1,27 @@
+/build/
+/tests/build/
+/cores/*/build/
+/cores/*/test-build/
+__pycache__/
+*.pyc
+
+# Local artwork and cartridge data
+/icon.webp
+/assets/
+*.gb
+*.gbc
+*.gba
+*.nes
+*.sfc
+*.smc
+*.gen
+*.sav
+*.srm
+*.log
+/roms/
+
+# Build products and downloaded source archives
+*.elf
+*.exe
+*.o
+*.zip
