@@ -6,7 +6,9 @@
 
 /* Each foreground playback session chooses its output once. Disabling audio
  * discards queued samples and releases any active Plexify lease. */
-int digamma_audio_set_fruitymusic(int enabled);  /* Change the source while game audio is idle. */
+enum digamma_output { OUTPUT_PS5, OUTPUT_FRUITYMUSIC, OUTPUT_PHONE };
+int digamma_audio_set_output(enum digamma_output output);
+void digamma_audio_tick(double now);
 int digamma_audio_active(int active);
 void digamma_audio_feed(const int16_t *samples, size_t frames, unsigned rate, unsigned channels);
 void digamma_audio_shutdown(void);

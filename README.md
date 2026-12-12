@@ -10,6 +10,12 @@ Digamma runs Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo, an
 
 The app recognizes organized ROMs under `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/`, and `roms/Genesis/`, and also recognizes older flat libraries in `roms/`. Battery saves remain in `saves/`. Open **Settings** from the cartridge library to change the theme, scaling, video sampling, button mapping, or game audio. The emulators run at the cartridge rate and send pictures at up to 30 FPS.
 
+## Phone audio
+
+On [FruitBasket 0.2.8](https://github.com/hadobedo/FruitBasket) or later, **Settings → Output · Phone** plays game audio through the TV and DualSense speaker. Set the TV and controller volume and the controller delay in **FruitBasket → Credits & Settings → App audio**.
+
+Digamma keeps your saved output. If you haven't picked one, it uses **Phone** when available and **PS5** otherwise.
+
 ## FruityMusic audio
 
 This mode uses stock [FruityMusic 0.2.3](https://github.com/hadobedo/FruityMusic/releases/tag/v0.2.3) to play a live track from Digamma. FruityMusic handles its regular TV and DualSense output settings. Both apps run on official FruitBasket 0.2.5 or later.

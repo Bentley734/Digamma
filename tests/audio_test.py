@@ -18,6 +18,30 @@ PRELUDE = r"""
 #include "audio.h"
 #include "fruitymusic.h"
 
+#define PHONE_AUDIO_TV 1
+#define PHONE_AUDIO_PAD 2
+#define PHONE_AUDIO_APP_SHOWN 0
+static int phone_writes, phone_closed, phone_ready;
+static int phone_audio_open(unsigned flags)
+{
+    assert(flags == (PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN));
+    return phone_ready ? 42 : -1;
+}
+static int phone_audio_close(int handle)
+{
+    assert(handle == 42);
+    ++phone_closed;
+    return 0;
+}
+static int phone_audio_write(int handle, const int16_t *pcm, unsigned frames)
+{
+    assert(handle == 42 && frames == 512);
+    for (unsigned i = 0; i < frames; ++i)
+        assert(pcm[2*i] == 700 && pcm[2*i+1] == -700);
+    ++phone_writes;
+    return phone_ready ? frames : 0;
+}
+
 #define AF_INET 2
 #define SOCK_DGRAM 2
 #define IPPROTO_UDP 17
@@ -239,6 +263,41 @@ static void feed_mono(int16_t value)
 int main(void)
 {
     check_interpolation();
+    assert(!digamma_audio_set_output(OUTPUT_PHONE));
+    assert(!digamma_audio_active(1));
+    digamma_audio_tick(1.0);  // Service not ready yet.
+    assert(!phone_writes && !audio.running);
+    feed_mono(100);
+    int16_t stereo[4096];
+    for (int i = 0; i < 4096; ++i) stereo[i] = i % 2 ? -700 : 700;
+    digamma_audio_feed(stereo, 2048, 32768, 2);
+    phone_ready = 1;
+    digamma_audio_tick(2.0);
+    assert(phone_writes == 1 && audio.count == 2 * grain);
+    digamma_audio_tick(2.004);
+    digamma_audio_tick(2.008);
+    assert(phone_writes == 2);
+    phone_ready = 0;
+    digamma_audio_tick(2.012);
+    assert(phone_writes == 3 && !audio.count && audio.stats.output_frames == 2 * grain);
+    assert(!digamma_audio_active(0) && phone_closed == 1);
+    digamma_audio_tick(3.0);
+    assert(phone_writes == 3);
+
+    // One second of 60 Hz video on FruitBasket's 4 ms live tick.
+    phone_ready = 1;
+    assert(!digamma_audio_active(1));
+    unsigned frames = 0;
+    for (unsigned tick = 0; tick < 250; ++tick) {
+        unsigned target = (tick * 60 / 250 + 1) * 32768 / 60;
+        if (target > frames) digamma_audio_feed(stereo, target - frames, 32768, 2);
+        frames = target;
+        digamma_audio_tick(3.0 + tick * 0.004);
+        assert(audio.stats.output_frames <= tick * 192 + 2 * grain);
+    }
+    assert(frames == 32768 && audio.stats.output_frames == 93 * grain);
+    assert(!digamma_audio_active(0) && phone_closed == 2);
+    assert(!digamma_audio_set_output(OUTPUT_PS5));
 
     receiver(1);   // The peer sees the lease, but cannot yet play audio.
     assert(digamma_audio_active(1) == 0);
@@ -303,7 +362,7 @@ int main(void)
     wait_count(&native_closed, 4);
     int direct_before_source = counter(&native_opened);
     int probe_before_source = counter(&sent_silence);
-    assert(digamma_audio_set_fruitymusic(1) == 0 && local_read);
+    assert(digamma_audio_set_output(OUTPUT_FRUITYMUSIC) == 0 && local_read);
     int16_t block[grain * channels];
     local_read(block);
     assert(block[0] == 0 && block[1] == 0);
@@ -318,10 +377,15 @@ int main(void)
     assert(digamma_audio_active(0) == 0);
     local_read(block);
     for (size_t i = 0; i < grain * channels; ++i) assert(!block[i]);
-    assert(digamma_audio_set_fruitymusic(0) == 0 && !local_read);
+    assert(digamma_audio_set_output(OUTPUT_PS5) == 0 && !local_read);
+    assert(!digamma_audio_set_output(OUTPUT_PHONE));
+    assert(!digamma_audio_active(1));
+    phone_ready = 1;
+    digamma_audio_tick(4.0);
     digamma_audio_shutdown();
+    assert(phone_closed == 3);
     assert(digamma_audio_active(1) == -1);
-    puts("Passed interpolation, exclusive FruityMusic and Plexify routing, PS5 fallback and mute/release");
+    puts("Passed Phone pacing and release, interpolation, exclusive FruityMusic and Plexify routing, PS5 fallback and mute/release");
 }
 """
 

@@ -29,7 +29,7 @@ static const struct {
     [VIDEO] = {EV_DIGAMMA_OUTPUT, "output", 2},
     [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 2},
     [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},
-    [AUDIO_ROUTE] = {EV_DIGAMMA_AUDIO_ROUTE, "audio-output", 2},
+    [AUDIO_ROUTE] = {EV_DIGAMMA_AUDIO_ROUTE, "audio-output", 3},
 };
 static const int row_events[ROWS] = {
     EV_DIGAMMA_CART0, EV_DIGAMMA_CART1, EV_DIGAMMA_CART2, EV_DIGAMMA_CART3, EV_DIGAMMA_CART4,
@@ -43,7 +43,7 @@ static const char *const setting_labels[PREF_COUNT][DIGAMMA_THEME_COUNT] = {
     [VIDEO] = {"Video · 30 FPS", "Video · Native"},
     [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle"},
     [MUTE] = {"Game audio · On", "Game audio · Muted"},
-    [AUDIO_ROUTE] = {"Output · PS5", "Output · FruityMusic"},
+    [AUDIO_ROUTE] = {"Output · PS5", "Output · FruityMusic", "Output · Phone"},
 };
 
 struct shelf {
@@ -57,6 +57,7 @@ static struct {
     char rom_dir[DIGAMMA_PATH_CAP], save_dir[DIGAMMA_PATH_CAP];
     char loaded[DIGAMMA_ROM_KEY_MAX + 1], notice[160];
     unsigned settings[PREF_COUNT];
+    enum digamma_output output;
     int page;
 } phone;
 
@@ -155,7 +156,7 @@ static void show_settings(void)
 {
     for (int i = 0; i < AUDIO_ROUTE; ++i)
         phone_text(i, setting_labels[i][phone.settings[i]]);
-    phone_text(6, setting_labels[AUDIO_ROUTE][phone.settings[AUDIO_ROUTE]]);
+    phone_text(6, setting_labels[AUDIO_ROUTE][phone.output]);
 }
 
 static void show_cartridges(void)
@@ -195,17 +196,40 @@ static void update_audio(void)
     }
 }
 
+static int phone_audio_available(void)
+{
+#ifdef PH_CAP_AUDIO
+    return !!(phone_host_caps() & PH_CAP_AUDIO);
+#else
+    return 0;
+#endif
+}
+
+/* Registration completes after app_init. Keep the saved choice across hosts. */
+static void select_output(void)
+{
+    enum digamma_output output = phone.settings[AUDIO_ROUTE];
+    if (output == OUTPUT_PHONE && !phone_audio_available()) output = OUTPUT_PS5;
+    if (phone.output == output) return;
+    phone.output = output;
+    if (digamma_audio_set_output(output))
+        set_notice("Could not start the FruityMusic source on port 9136");
+    if (phone.page == SETTINGS) show_settings();
+}
+
 static void change_preference(enum preference setting)
 {
-    phone.settings[setting] = (phone.settings[setting] + 1) % preferences[setting].choices;
+    unsigned choices = preferences[setting].choices;
+    if (setting == AUDIO_ROUTE && !phone_audio_available()) --choices;
+    unsigned current = setting == AUDIO_ROUTE ? phone.output : phone.settings[setting];
+    phone.settings[setting] = (current + 1) % choices;
     uint8_t value = '0' + phone.settings[setting];
     char path[DIGAMMA_PATH_CAP];
     if (!make_path(path, phone_dir(), preferences[setting].file) || digamma_replace_save(path, &value, 1))
         set_notice("Could not write the preference");
     else
         set_notice("");
-    if (setting == AUDIO_ROUTE && digamma_audio_set_fruitymusic(phone.settings[AUDIO_ROUTE]))
-        set_notice("Could not start the FruityMusic source on port 9136");
+    if (setting == AUDIO_ROUTE) select_output();
     update_audio();
 }
 
@@ -406,6 +430,7 @@ static void present_frame(double now)
 
 void app_tick(double now)
 {
+    if (!play.running) select_output();
     if (phone.page != PLAY || !play.armed) return;
     if (!phone_live_picture_supported() || !(phone_host_caps() & PH_CAP_PAD)) {
         suspend_play();
@@ -438,6 +463,7 @@ void app_tick(double now)
     else reset_controls();
     play.edges |= edges;
     run_frame_clock(now, buttons);
+    digamma_audio_tick(now);
     present_frame(now);
     if (now >= play.next_save) {
         save_battery();
@@ -514,6 +540,7 @@ void app_init(void)
     mkdir_if_needed(phone.rom_dir);
     mkdir_if_needed(phone.save_dir);
     if (phone.rom_dir[0]) digamma_rom_create_folders(phone.rom_dir);
+    phone.settings[AUDIO_ROUTE] = OUTPUT_PHONE;
     for (size_t i = 0; i < PREF_COUNT; ++i) {
         char path[DIGAMMA_PATH_CAP];
         uint8_t value;
@@ -523,7 +550,6 @@ void app_init(void)
     }
     atexit(shutdown_app);
     scan_roms();
-    if (phone.settings[AUDIO_ROUTE] && digamma_audio_set_fruitymusic(1))
-        set_notice("Could not start the FruityMusic source on port 9136");
+    select_output();
     show_shelves();
 }

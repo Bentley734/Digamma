@@ -10,7 +10,7 @@
 
 static const char *directory;
 static double now;
-static int shown, pad_available, audio_enabled, fruitymusic_enabled, pictures, pcm_batches;
+static int shown, pad_available, audio_enabled, output, pictures, pcm_batches;
 static uint32_t capabilities;
 static uint16_t buttons, edges;
 static int32_t values[PHONE_INTS];
@@ -43,10 +43,11 @@ int phone_picture(int i, const void *bc7, uint32_t size)
     return 0;
 }
 int digamma_audio_active(int active) { audio_enabled = active; return 0; }
-int digamma_audio_set_fruitymusic(int enabled)
+void digamma_audio_tick(double time) { assert(time == now); }
+int digamma_audio_set_output(enum digamma_output route)
 {
     assert(!audio_enabled);
-    fruitymusic_enabled = enabled;
+    output = route;
     return 0;
 }
 const char *digamma_audio_status(void) { return "Test output"; }
@@ -79,6 +80,14 @@ int main(int argc, char **argv)
     capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE;
     advance(2);
     assert(strstr(texts[5], "FruitBasket 0.2.4") && !pictures && !audio_enabled);
+#ifdef PH_CAP_AUDIO
+    capabilities |= PH_CAP_AUDIO;
+    advance(1);
+    assert(output == OUTPUT_PHONE);
+    capabilities &= ~PH_CAP_AUDIO;
+    advance(1);
+    assert(output == OUTPUT_PS5);
+#endif
     capabilities |= PH_CAP_PAD;
     shown = pad_available = 1;
     buttons = edges = PHONE_PAD_CROSS;
@@ -130,13 +139,13 @@ int main(int argc, char **argv)
     assert(strstr(texts[4], "On"));
     assert(strstr(texts[6], "PS5"));
     app_event(EV_DIGAMMA_AUDIO_ROUTE);
-    assert(strstr(texts[6], "FruityMusic") && fruitymusic_enabled);
+    assert(strstr(texts[6], "FruityMusic") && output == OUTPUT_FRUITYMUSIC);
     app_event(PHONE_EV_PAGE(0));
     assert(!strcmp(texts[1], "1") && values[1] == 1);
     app_event(PHONE_EV_PAGE(1));  // Resume from the start screen
     assert(values[1] && !values[6]);
     advance(30);
-    assert(audio_enabled && fruitymusic_enabled && strstr(texts[0], ".gbc") && !values[6]);
+    assert(audio_enabled && output == OUTPUT_FRUITYMUSIC && strstr(texts[0], ".gbc") && !values[6]);
 
     buttons = edges = PHONE_PAD_L1;
     advance(96);
@@ -154,6 +163,17 @@ int main(int argc, char **argv)
     assert(!audio_enabled);
     app_event(PHONE_EV_PAGE(8));
     app_event(EV_DIGAMMA_AUDIO_ROUTE);
-    assert(strstr(texts[6], "PS5") && !fruitymusic_enabled);
+    assert(strstr(texts[6], "PS5") && !output);
+#ifdef PH_CAP_AUDIO
+    capabilities |= PH_CAP_AUDIO;
+    advance(1);
+    assert(strstr(texts[6], "PS5"));  // Keep an explicit choice.
+    app_event(EV_DIGAMMA_AUDIO_ROUTE);
+    app_event(EV_DIGAMMA_AUDIO_ROUTE);
+    assert(strstr(texts[6], "Phone") && output == OUTPUT_PHONE);
+    capabilities &= ~PH_CAP_AUDIO;
+    advance(1);
+    assert(strstr(texts[6], "PS5") && output == OUTPUT_PS5);
+#endif
     puts("Stock Digamma app flow passed controller, playback, mute, output selection, and clean L1 hints.");
 }
