@@ -33,21 +33,43 @@ static void check_bc7_layout(void)
     }
 }
 
-static void reference_frame(const uint8_t *rgba, uint8_t *out)
+static void reference_grid(struct digamma_video video, unsigned width, unsigned height,
+                          unsigned step, uint8_t *out)
 {
+    const unsigned left = (256 - width) / 2, top = (256 - height) / 2;
     for (uint32_t by = 0; by < 64; by++) {
         for (uint32_t bx = 0; bx < 64; bx++) {
-            uint8_t block[16][4];
+            uint8_t block[16][4] = {{0}};
             for (uint32_t y = 0; y < 4; y++) {
-                uint32_t sy = (by * 4 + y) * GB_CORE_HEIGHT / 256;
+                uint32_t sy = by * 4 + y;
                 for (uint32_t x = 0; x < 4; x++) {
-                    uint32_t sx = (bx * 4 + x) * GB_CORE_WIDTH / 256;
-                    memcpy(block[y * 4 + x], rgba + (sy * GB_CORE_WIDTH + sx) * 4, 4);
+                    uint32_t sx = bx * 4 + x;
+                    if (sx >= left && sx < left + width && sy >= top && sy < top + height) {
+                        unsigned column = step ? (sx - left) * step
+                                               : (unsigned)((sx - left + 0.5) * video.width / width);
+                        unsigned row = step ? (sy - top) * step
+                                            : (unsigned)((sy - top + 0.5) * video.height / height);
+                        const uint8_t *color = video.rgba + row * video.pitch + column * 4;
+                        memcpy(block[y * 4 + x], color, 3);
+                        block[y * 4 + x][3] = 255;
+                    }
                 }
             }
             bc7_block(block, out + swz(bx, by) * 16);
         }
     }
+}
+
+static void reference_video(struct digamma_video video, unsigned step, uint8_t *out)
+{
+    reference_grid(video, (video.width + step - 1) / step,
+                   (video.height + step - 1) / step, step, out);
+}
+
+static void reference_frame(const uint8_t *rgba, uint8_t *out)
+{
+    struct digamma_video video = {rgba, GB_CORE_WIDTH, GB_CORE_HEIGHT, GB_CORE_WIDTH * 4};
+    reference_video(video, 1, out);
 }
 
 static void fill_scrolled(unsigned phase)
@@ -88,32 +110,91 @@ static void compare(void)
         assert((output[i] & 0x7f) == 0x40);
 }
 
-static void check_themes(void)
+static void check_pixel_grids(void)
 {
-    static const uint8_t *const artwork[] = {theme_pocket_black, theme_atomic_purple};
-    const struct digamma_video video = {pixels, GB_CORE_WIDTH, GB_CORE_HEIGHT, GB_CORE_WIDTH * 4};
-    for (unsigned theme = 0; theme < sizeof artwork / sizeof artwork[0]; theme++) {
-        digamma_theme_begin(theme, output);
-        assert(!memcmp(artwork[theme], output, sizeof output));
-        for (enum digamma_system system = DIGAMMA_GB; system <= DIGAMMA_GENESIS; system++) {
-            fill_distinct(system);
-            assert(!digamma_encode_themed_video(video, system, output));
-            unsigned changed = 0;
-            for (unsigned y = 0; y < 256; y += 4) {
-                for (unsigned x = 0; x < 256; x += 4) {
-                    const unsigned block = swz(x / 4, y / 4) * 16;
-                    const int difference = memcmp(output + block, artwork[theme] + block, 16);
-                    assert((output[block] & 0x7f) == 0x40);
-                    if (x < THEME_GAME_LEFT || x >= THEME_GAME_LEFT + THEME_GAME_WIDTH ||
-                        y < THEME_GAME_TOP || y >= THEME_GAME_TOP + THEME_GAME_HEIGHT)
-                        assert(!difference);
-                    else
-                        changed += difference != 0;
-                }
+    static const struct {
+        enum digamma_system system;
+        unsigned width, height, step, scale;
+    } cases[] = {
+        {DIGAMMA_GB, 160, 144, 1, 4},
+        {DIGAMMA_GBA, 240, 160, 1, 3},
+        {DIGAMMA_NES, 256, 240, 1, 3},
+        {DIGAMMA_SNES, 512, 448, 2, 2},
+        {DIGAMMA_SNES, 512, 478, 2, 2},
+        {DIGAMMA_GENESIS, 256, 224, 1, 3},
+        {DIGAMMA_GENESIS, 320, 240, 2, 4},
+        {DIGAMMA_GENESIS, 319, 239, 2, 4},
+    };
+    static uint8_t source[(512 * 4 + 12) * 478];
+    static const uint8_t transparent_block[16] = {0x40};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        const unsigned width = cases[i].width, height = cases[i].height;
+        const unsigned pitch = width * 4 + 12;
+        for (unsigned y = 0; y < height; ++y) {
+            for (unsigned x = 0; x < width; ++x) {
+                uint8_t *pixel = source + y * pitch + x * 4;
+                pixel[0] = (uint8_t)(x * 13 + y * 3);
+                pixel[1] = (uint8_t)(x * 5 + y * 17);
+                pixel[2] = (uint8_t)(x * 23 + y * 7);
+                pixel[3] = 0;  /* XRGB core pixels still need an opaque game viewport. */
             }
-            assert(changed > 500);
+            memset(source + y * pitch + width * 4, 0xee, 12);
         }
+        const struct digamma_video video = {source, width, height, pitch};
+        reference_video(video, cases[i].step, expected);
+        memset(output, 0xee, sizeof output);
+        assert(!digamma_encode_video(video, cases[i].system, output));
+        assert(!memcmp(expected, output, sizeof output));
+        assert(!memcmp(transparent_block, output, sizeof transparent_block));
+        for (enum digamma_theme theme = DIGAMMA_THEME_POCKET_BLACK; theme < DIGAMMA_THEME_COUNT; ++theme)
+            assert(digamma_video_scale(video, cases[i].system, theme) == cases[i].scale);
     }
+    assert(digamma_encode_video((struct digamma_video){0}, DIGAMMA_GB, output) == -1);
+    assert(digamma_encode_video((struct digamma_video){source, 160, 144, 639}, DIGAMMA_GB, output) == -1);
+}
+
+static void check_proportional_fit(void)
+{
+    static const struct {
+        unsigned width, height, fit_width, fit_height;
+    } cases[] = {
+        {160, 144, 256, 230},  // GB and GBC
+        {240, 160, 256, 171},  // GBA
+        {256, 240, 256, 240},  // NES
+        {512, 448, 256, 224},  // SNES
+        {512, 478, 256, 239},  // SNES overscan
+        {320, 240, 256, 192},  // Genesis wide mode
+        {224, 240, 224, 240},  // Height-limited frame
+        {1, 480, 1, 240},      // Narrow source
+    };
+    static uint8_t source[(512 * 4 + 12) * 480];
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        const unsigned width = cases[i].width;
+        const unsigned height = cases[i].height;
+        const unsigned pitch = width * 4 + 12;
+        for (unsigned y = 0; y < height; y++) {
+            for (unsigned x = 0; x < width; x++) {
+                uint8_t *pixel = source + y * pitch + x * 4;
+                pixel[0] = (uint8_t)(x + y * 7);
+                pixel[1] = (uint8_t)(x * 3 + y);
+                pixel[2] = (uint8_t)(x * 5 + y * 13);
+                pixel[3] = 0;
+            }
+            memset(source + y * pitch + width * 4, 0xee, 12);
+        }
+        const struct digamma_video video = {source, width, height, pitch};
+        reference_grid(video, cases[i].fit_width, cases[i].fit_height, 0, expected);
+        assert(!digamma_encode_fit_video(video, output));
+        assert(!memcmp(expected, output, sizeof output));
+    }
+    assert(digamma_encode_fit_video((struct digamma_video){0}, output) == -1);
+    assert(digamma_encode_fit_video((struct digamma_video){source, 160, 144, 639}, output) == -1);
+}
+
+static void encode_fit_frame(const uint8_t *rgba, uint8_t *out)
+{
+    const struct digamma_video video = {rgba, GB_CORE_WIDTH, GB_CORE_HEIGHT, GB_CORE_WIDTH * 4};
+    digamma_encode_fit_video(video, out);
 }
 
 static double measure(void (*encode)(const uint8_t *, uint8_t *), void (*fill)(unsigned))
@@ -134,7 +215,8 @@ static void benchmark(const char *name, void (*fill)(unsigned))
     fill_scrolled(0);
     double reference = measure(reference_frame, fill);
     double cached = measure(digamma_encode_frame, fill);
-    printf("%s: %.3f ms uncached, %.3f ms cached\n", name, reference, cached);
+    double fit = measure(encode_fit_frame, fill);
+    printf("%s: %.3f ms uncached, %.3f ms cached, %.3f ms fit\n", name, reference, cached, fit);
 }
 
 int main(void)
@@ -149,8 +231,10 @@ int main(void)
     }
     fill_scrolled(0);
     compare(); /* Switching back must recover the exact image after cache replacement. */
-    check_themes();
-    puts("Both skins preserve every BC7 block outside the game window on all systems");
+    check_pixel_grids();
+    check_proportional_fit();
+    puts("Native grids, whole-pixel scaling, wide-mode reduction and transparent edges verified");
+    puts("Proportional fit matches the reference across GB, GBA, NES, SNES and Genesis rasters");
     puts("Cached frames match the uncached BC7 reference byte for byte");
     benchmark("Static", NULL);
     benchmark("Scrolling tile map", fill_scrolled);

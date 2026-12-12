@@ -1,4 +1,4 @@
-/* Original cartridge for testing controller, video and battery integration. */
+/* Original cartridge for testing controller, video, audio and battery integration. */
 .arm
 .section .text
 .global _start
@@ -15,6 +15,16 @@ start:
     ldr r0, =0x04000000
     mov r1, #0                    @ Mode 0 with only the backdrop visible.
     strh r1, [r0]
+    mov r1, #0x80                 @ Enable the audio hardware.
+    strh r1, [r0, #0x84]
+    ldr r1, =0x1177               @ Route pulse channel 1 to both outputs.
+    strh r1, [r0, #0x80]
+    mov r1, #2                    @ Select the 100% PSG ratio.
+    strh r1, [r0, #0x82]
+    ldr r1, =0xf080               @ Set full volume, constant envelope and 50% duty.
+    strh r1, [r0, #0x62]
+    ldr r1, =0x8700               @ Trigger the pulse.
+    strh r1, [r0, #0x64]
     ldr r0, =0x04000130           @ Active-low keypad input.
     ldr r1, =0x0e000000           @ Battery-backed SRAM.
     ldr r2, =0x05000000           @ Background palette entry 0.

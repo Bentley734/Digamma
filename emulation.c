@@ -32,6 +32,7 @@ static const struct {
 
 static enum digamma_system active;
 static const struct digamma_core *core;
+static digamma_audio_sink audio_sink;
 static uint8_t *rom, *last_save;
 static size_t save_size;
 static char battery_path[DIGAMMA_PATH_CAP];
@@ -119,6 +120,13 @@ void digamma_close(void)
     battery_path[0] = '\0';
 }
 
+void digamma_set_audio_sink(digamma_audio_sink sink)
+{
+    audio_sink = sink;
+    gb_core_set_audio(sink);
+    if (core && core->set_audio) core->set_audio(sink);
+}
+
 int digamma_save(void)
 {
     if (active == DIGAMMA_GB) return gb_core_save();
@@ -142,7 +150,10 @@ int digamma_load(enum digamma_system system, const char *rom_path, const char *s
     if (system == DIGAMMA_GB) {
         if (active != DIGAMMA_GB) digamma_close();
         int result = gb_core_load(rom_path, save_path);
-        if (result == GB_CORE_LOAD_OK) active = DIGAMMA_GB;
+        if (result == GB_CORE_LOAD_OK) {
+            active = DIGAMMA_GB;
+            gb_core_set_audio(audio_sink);
+        }
         return result;
     }
 
@@ -169,7 +180,10 @@ int digamma_load(enum digamma_system system, const char *rom_path, const char *s
             }
         }
     }
-    if (result == GB_CORE_LOAD_OK) active = system;
+    if (result == GB_CORE_LOAD_OK) {
+        active = system;
+        if (core->set_audio) core->set_audio(audio_sink);
+    }
     else digamma_close();
     return result;
 }
@@ -184,7 +198,7 @@ const char *digamma_load_message(enum digamma_system system, int status)
     return gb_core_load_message(status);
 }
 
-void digamma_frame(uint16_t keys)
+void digamma_frame_with_video(uint16_t keys, int draw_video)
 {
     if (active == DIGAMMA_GB) {
         gb_core_frame((uint8_t)keys);
@@ -204,8 +218,14 @@ void digamma_frame(uint16_t keys)
             if (keys & FB_DIGAMMA_L3) buttons |= DIGAMMA_Z;
             if (buttons & DIGAMMA_SELECT) buttons = (buttons & ~DIGAMMA_SELECT) | DIGAMMA_MODE;
         }
-        core->frame(buttons);
+        if (core->frame_with_video) core->frame_with_video(buttons, draw_video);
+        else core->frame(buttons);
     }
+}
+
+void digamma_frame(uint16_t keys)
+{
+    digamma_frame_with_video(keys, 1);
 }
 
 double digamma_frame_seconds(void)

@@ -1,3 +1,4 @@
+#include <mgba/core/blip_buf.h>
 #include <mgba/core/core.h>
 #include <mgba/core/log.h>
 #include <mgba/gba/core.h>
@@ -12,6 +13,8 @@ enum {
     HEIGHT = 160,
     MIN_CARTRIDGE_SIZE = 0xcc,
     CART_HEADER_PROBE_SIZE = 512,
+    AUDIO_RATE = 48000,
+    AUDIO_BATCH_FRAMES = 1024,
 };
 
 static struct mCore *core;
@@ -20,6 +23,7 @@ static color_t framebuffer[WIDTH * HEIGHT];
 _Static_assert(sizeof(struct GBASavedataRTCBuffer) == 16, "GBA RTC save record size");
 static uint8_t save_buffer[SIZE_CART_FLASH1M + sizeof(struct GBASavedataRTCBuffer)];
 static bool rtc_pending;
+static digamma_audio_sink audio_sink;
 
 static void gba_log(struct mLogger *logger, int category, enum mLogLevel level,
                     const char *format, va_list args)
@@ -93,6 +97,8 @@ static int load_gba(const uint8_t *rom, size_t size)
 
     /* Apply the cartridge overrides before attaching erased battery storage. */
     core->reset(core);
+    blip_set_rates(core->getAudioChannel(core, 0), core->frequency(core), AUDIO_RATE);
+    blip_set_rates(core->getAudioChannel(core, 1), core->frequency(core), AUDIO_RATE);
     memset(save_buffer, 0xff, sizeof save_buffer);
     struct VFile *save = VFileFromMemory(save_buffer, sizeof save_buffer);
     if (!save) {
@@ -104,13 +110,37 @@ static int load_gba(const uint8_t *rom, size_t size)
     return GB_CORE_LOAD_OK;
 }
 
-static void frame_gba(uint16_t keys)
+static void set_gba_audio(digamma_audio_sink sink)
+{
+    audio_sink = sink;
+}
+
+static void drain_audio(void)
+{
+    blip_t *left = core->getAudioChannel(core, 0);
+    blip_t *right = core->getAudioChannel(core, 1);
+    int left_frames = blip_samples_avail(left);
+    int right_frames = blip_samples_avail(right);
+    int available = left_frames < right_frames ? left_frames : right_frames;
+
+    while (available > 0) {
+        int16_t samples[AUDIO_BATCH_FRAMES * 2];
+        int frames = available < AUDIO_BATCH_FRAMES ? available : AUDIO_BATCH_FRAMES;
+        blip_read_samples(left, samples, frames, 1);
+        blip_read_samples(right, samples + 1, frames, 1);
+        if (audio_sink)
+            audio_sink(samples, (size_t)frames, AUDIO_RATE, 2);
+        available -= frames;
+    }
+}
+
+static void frame_gba_with_video(uint16_t keys, int draw_video)
 {
     if (!core)
         return;
+    struct GBA *gba = core->board;
     if (rtc_pending) {
         /* The caller has now restored the save bytes, including any RTC record. */
-        struct GBA *gba = core->board;
         struct GBASavedata *savedata = &gba->memory.savedata;
         size_t rtc_offset = GBASavedataSize(savedata) & ~(size_t)0xff;
         if ((savedata->gpio->devices & HW_RTC) && rtc_offset > 0 &&
@@ -126,7 +156,15 @@ static void frame_gba(uint16_t keys)
     if (keys & DIGAMMA_R)
         native |= 1u << GBA_KEY_R;
     core->setKeys(core, native);
+    /* mGBA's own frame-skip gate preserves timing, DMA, and sound. */
+    gba->video.frameskipCounter = !draw_video;
     core->runFrame(core);
+    drain_audio();
+}
+
+static void frame_gba(uint16_t keys)
+{
+    frame_gba_with_video(keys, 1);
 }
 
 static struct digamma_video video_gba(void)
@@ -158,4 +196,6 @@ const struct digamma_core digamma_gba_core = {
     .rate = rate_gba,
     .battery = battery_gba,
     .close = close_gba,
+    .set_audio = set_gba_audio,
+    .frame_with_video = frame_gba_with_video,
 };

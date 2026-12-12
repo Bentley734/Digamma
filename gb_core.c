@@ -12,8 +12,13 @@ static uint8_t *rom_data;
 static char battery_path[1024];
 static Ticks deadline;
 static int battery_dirty;
+static digamma_audio_sink audio_sink;
+static int32_t audio_dc[2];
 
 enum {
+    AUDIO_RATE = 32768,
+    AUDIO_BUFFER_FRAMES = 1024,
+    AUDIO_BATCH_FRAMES = AUDIO_BUFFER_FRAMES,
     ROM_UNIT = 32 * 1024,
     ROM_LIMIT = 8 * 1024 * 1024,
     COPIER_HEADER_SIZE = 512,
@@ -34,6 +39,7 @@ void gb_core_close(void)
     battery_path[0] = '\0';
     battery_dirty = 0;
     deadline = 0;
+    memset(audio_dc, 0, sizeof audio_dc);
 }
 
 static int archive_signature(const uint8_t *bytes, size_t size)
@@ -167,8 +173,8 @@ int gb_core_load(const char *rom_path, const char *save_path)
         return GB_CORE_LOAD_ARGS;
 
     EmulatorInit init = {
-        .audio_frequency = 32768,
-        .audio_frames = 4096,
+        .audio_frequency = AUDIO_RATE,
+        .audio_frames = AUDIO_BUFFER_FRAMES,
         .random_seed = 1,
     };
     int result = read_rom(rom_path, &init.rom);
@@ -215,6 +221,38 @@ const char *gb_core_load_message(int status)
     }
 }
 
+void gb_core_set_audio(digamma_audio_sink sink)
+{
+    audio_sink = sink;
+}
+
+static void drain_audio(void)
+{
+    AudioBuffer *buffer = emulator_get_audio_buffer(core);
+    size_t available = audio_buffer_get_frames(buffer);
+    const uint8_t *input = buffer->data;
+    buffer->position = buffer->data;
+
+    while (available) {
+        int16_t samples[AUDIO_BATCH_FRAMES * 2];
+        size_t frames = available < AUDIO_BATCH_FRAMES ? available : AUDIO_BATCH_FRAMES;
+        for (size_t i = 0; i < frames * 2; i += 2) {
+            /* Binjgb emits unsigned amplitudes in SO1 (right), SO2 (left) order. */
+            int32_t left = input[i + 1] * 128 - audio_dc[0] / 256;
+            int32_t right = input[i] * 128 - audio_dc[1] / 256;
+            /* Track the DC offset separately so digital silence stays silent. */
+            audio_dc[0] += left * 2;
+            audio_dc[1] += right * 2;
+            samples[i] = (int16_t)left;
+            samples[i + 1] = (int16_t)right;
+        }
+        if (audio_sink)
+            audio_sink(samples, frames, AUDIO_RATE, 2);
+        input += frames * 2;
+        available -= frames;
+    }
+}
+
 void gb_core_frame(uint8_t keys)
 {
     if (!core)
@@ -230,18 +268,21 @@ void gb_core_frame(uint8_t keys)
         .start = (keys & GB_CORE_START) != 0,
     };
     emulator_set_joypad_buttons(core, &buttons);
-    /* Ignore generated audio and keep the scheduler bounded for a bad ROM. */
+    /* Keep the scheduler bounded for a bad ROM. */
     Ticks now = emulator_get_ticks(core);
     if (deadline + PPU_FRAME_TICKS <= now)
         deadline = now;
     deadline += PPU_FRAME_TICKS;
     for (unsigned i = 0; i < 8 && emulator_get_ticks(core) < deadline; ++i) {
         EmulatorEvent event = emulator_run_until(core, deadline);
+        if (event & EMULATOR_EVENT_AUDIO_BUFFER_FULL)
+            drain_audio();
         if (event & (EMULATOR_EVENT_INVALID_OPCODE | EMULATOR_EVENT_BREAKPOINT)) {
             deadline = emulator_get_ticks(core);
             break;
         }
     }
+    drain_audio();
     if (emulator_was_ext_ram_updated(core))
         battery_dirty = 1;
 }

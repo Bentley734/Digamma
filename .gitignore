@@ -1,13 +1,10 @@
-/build/
-/tests/build/
-/cores/*/build/
-/cores/*/test-build/
+build/
+test-build/
 __pycache__/
 *.pyc
 
-# Local artwork and cartridge data
-/icon.webp
-/assets/
+# Local cartridge libraries and emulator output
+/roms/
 *.gb
 *.gbc
 *.gba
@@ -18,7 +15,6 @@ __pycache__/
 *.sav
 *.srm
 *.log
-/roms/
 
 # Build products and downloaded source archives
 *.elf

@@ -10,6 +10,14 @@ extern const struct digamma_core digamma_snes_core;
 enum { COPIER_HEADER = 512, LOROM_BANK = 32768, HEADER = 0x7fc0 };
 static uint8_t cartridge[COPIER_HEADER + LOROM_BANK];
 static uint8_t hirom[2 * LOROM_BANK];
+static size_t audio_frames;
+static unsigned expected_rate;
+
+static void capture_audio(const int16_t *samples, size_t frames, unsigned rate, unsigned channels)
+{
+    assert(samples && frames && frames <= 2048 && rate == expected_rate && channels == 2);
+    audio_frames += frames;
+}
 
 /* Original 65816 program. B changes the backdrop from blue to red and
  * writes $5a to battery RAM. The controller is read during vblank. */
@@ -74,16 +82,24 @@ int main(int argc, char **argv)
     assert(core->load(rom, 20) == GB_CORE_LOAD_ROM_SIZE);
     assert(core->load(rom, LOROM_BANK) == GB_CORE_LOAD_OK);
     assert(core->rate() > 60.0 && core->rate() < 60.2);
+    expected_rate = 32093;
+    core->set_audio(capture_audio);
     for (int i = 0; i < 4; i++) core->frame(0);
+    assert(audio_frames > 1900 && audio_frames < 2200);
     check_color(0, 255);
     struct digamma_battery battery = core->battery();
     assert(battery.data && battery.size == 8192 && battery.data[0] == 0);
+    size_t before_mute = audio_frames;
+    core->set_audio(NULL);
     for (int i = 0; i < 4; i++) core->frame(DIGAMMA_B);
+    assert(audio_frames == before_mute);
     check_color(255, 0);
     assert(battery.data[0] == 0x5a);
 
     const clock_t start = clock();
+    core->set_audio(capture_audio);
     for (int i = 0; i < 120; i++) core->frame(0);
+    assert(audio_frames - before_mute > 63900 && audio_frames - before_mute < 64300);
     const double millis_per_frame = (clock() - start) * (1000.0 / CLOCKS_PER_SEC) / 120;
     check_color(0, 255);
     core->close();
@@ -96,7 +112,10 @@ int main(int argc, char **argv)
     assert(core->load(cartridge, sizeof(cartridge)) == GB_CORE_LOAD_OK);
     assert(core->rate() > 50.0 && core->rate() < 50.1);
     assert(!core->battery().data && core->battery().size == 0);
+    audio_frames = 0;
+    expected_rate = 32044;
     for (int i = 0; i < 4; i++) core->frame(0);
+    assert(audio_frames > 2200 && audio_frames < 2700);
     check_color(0, 255);
 
     memcpy(hirom + LOROM_BANK, rom, LOROM_BANK);
@@ -113,6 +132,6 @@ int main(int argc, char **argv)
     check_color(0, 255);
     core->close();
     core->close();
-    printf("SNES color, input, battery, PAL, copier header, HiROM, CX4 startup and reload passed (%.2f ms/frame)\n",
+    printf("SNES color, input, battery, NTSC/PAL audio, copier header, HiROM, CX4, and reload passed (%.2f ms/frame)\n",
            millis_per_frame);
 }

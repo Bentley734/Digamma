@@ -6,6 +6,8 @@
 
 static uint8_t initial[GB_CORE_WIDTH * GB_CORE_HEIGHT * 4];
 static uint8_t scrolled[GB_CORE_WIDTH * GB_CORE_HEIGHT * 4];
+static size_t audio_frames, audio_batches;
+static int positive_left, negative_left;
 
 static void run(uint8_t keys)
 {
@@ -25,6 +27,58 @@ static void fix_header_checksum(uint8_t *cart)
     cart[0x14d] = 0;
     for (unsigned i = 0x134; i < 0x14d; ++i)
         cart[0x14d] = (uint8_t)(cart[0x14d] - cart[i] - 1);
+}
+
+static void expect_left_tone(const int16_t *samples, size_t frames, unsigned rate, unsigned channels)
+{
+    assert(rate == 32768 && channels == 2 && frames > 0);
+    audio_frames += frames;
+    ++audio_batches;
+    for (size_t i = 0; i < frames * 2; i += 2) {
+        positive_left |= samples[i] > 100;
+        negative_left |= samples[i] < -100;
+        assert(samples[i + 1] == 0);
+    }
+}
+
+static void check_audio(const char *scratch, uint8_t color_flag)
+{
+    static const uint8_t tone[] = {
+        0xf3,                     /* di */
+        0x3e, 0x80, 0xe0, 0x26,  /* Enable the APU. */
+        0x3e, 0x70, 0xe0, 0x24,  /* Set the left output volume. */
+        0x3e, 0x10, 0xe0, 0x25,  /* Route pulse channel 1 to the left output. */
+        0x3e, 0x80, 0xe0, 0x11,  /* Set the pulse duty to 50%. */
+        0x3e, 0xf0, 0xe0, 0x12,  /* Full volume, constant envelope. */
+        0x3e, 0x00, 0xe0, 0x13,
+        0x3e, 0x87, 0xe0, 0x14,  /* Trigger the pulse. */
+        0x18, 0xfe,              /* jr -2 */
+    };
+    uint8_t cart[32768] = {0};
+    memcpy(cart + 0x100, "\x00\xc3\x50\x01", 4);
+    cart[0x143] = color_flag;
+    memcpy(cart + 0x150, tone, sizeof tone);
+    fix_header_checksum(cart);
+    write_fixture(scratch, cart, sizeof cart);
+
+    audio_frames = audio_batches = 0;
+    positive_left = negative_left = 0;
+    gb_core_set_audio(expect_left_tone);
+    assert(gb_core_load(scratch, NULL) == GB_CORE_LOAD_OK);
+    run(0);
+    assert(audio_frames >= 2192 && audio_frames <= 2196 && positive_left && negative_left);
+    assert(audio_batches == 4);
+
+    gb_core_set_audio(NULL);
+    audio_frames = audio_batches = 0;
+    run(0);
+    assert(audio_frames == 0);
+    gb_core_set_audio(expect_left_tone);
+    gb_core_frame(0);
+    assert(audio_frames >= 548 && audio_frames <= 549 && audio_batches == 1);
+    gb_core_set_audio(NULL);
+    gb_core_close();
+    assert(remove(scratch) == 0);
 }
 
 static void check_cartridge_formats(const char *color_rom, const char *scratch)
@@ -80,6 +134,8 @@ int main(int argc, char **argv)
     int n = snprintf(scratch, sizeof scratch, "%s.fixture", invalid);
     assert(n > 0 && (size_t)n < sizeof scratch);
     check_cartridge_formats(gbc, scratch);
+    check_audio(scratch, 0x00);
+    check_audio(scratch, 0x80);
 
     assert(!gb_core_pixels());
     assert(gb_core_load(invalid, NULL) == GB_CORE_LOAD_ROM_SIZE);
@@ -133,6 +189,6 @@ int main(int argc, char **argv)
     run(GB_CORE_B);
     assert(memcmp(initial, gb_core_pixels(), sizeof initial));
     gb_core_close();
-    puts("GB and GBC frames, input, copier headers, MBC5 banks, load errors and battery-save safety passed.");
+    puts("GB and GBC frames, stereo PCM, input, copier headers, MBC5 banks, load errors and battery-save safety passed.");
     return 0;
 }

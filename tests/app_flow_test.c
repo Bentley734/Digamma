@@ -1,0 +1,159 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "app_gen.h"
+#include "audio.h"
+#include "frame.h"
+#include "phone.h"
+#include "proto.h"
+
+static const char *directory;
+static double now;
+static int shown, pad_available, audio_enabled, fruitymusic_enabled, pictures, pcm_batches;
+static uint32_t capabilities;
+static uint16_t buttons, edges;
+static int32_t values[PHONE_INTS];
+static char texts[PHONE_TEXTS][256];
+static uint8_t last_frame[DIGAMMA_FRAME_BYTES], baseline[DIGAMMA_FRAME_BYTES];
+
+const char *phone_dir(void) { return directory; }
+double phone_now(void) { return now; }
+uint32_t phone_host_caps(void) { return capabilities; }
+int phone_live_picture_supported(void) { return !!(capabilities & PH_CAP_LIVE_PAGE); }
+int phone_live_picture_visible(void) { return shown; }
+int phone_pad_state(uint16_t *held, uint16_t *pressed)
+{
+    *held = pad_available && shown ? buttons : 0;
+    *pressed = pad_available && shown ? edges : 0;
+    edges = 0;
+    return pad_available && shown;
+}
+void phone_int(int i, int32_t value) { values[i] = value; }
+void phone_text(int i, const char *value) { snprintf(texts[i], sizeof texts[i], "%s", value); }
+void phone_log(const char *format, ...) { (void)format; }
+int phone_picture(int i, const void *bc7, uint32_t size)
+{
+    assert(i == PIC_DISPLAY && (!bc7 || size == sizeof last_frame));
+    if (bc7) {
+        assert(shown);
+        memcpy(last_frame, bc7, size);
+        ++pictures;
+    }
+    return 0;
+}
+int digamma_audio_active(int active) { audio_enabled = active; return 0; }
+int digamma_audio_set_fruitymusic(int enabled)
+{
+    assert(!audio_enabled);
+    fruitymusic_enabled = enabled;
+    return 0;
+}
+const char *digamma_audio_status(void) { return "Test output"; }
+void digamma_audio_stats(struct digamma_audio_stats *out) { *out = (struct digamma_audio_stats){0}; }
+void digamma_audio_shutdown(void) { assert(!audio_enabled); }
+void digamma_audio_feed(const int16_t *samples, size_t frames, unsigned rate, unsigned channels)
+{
+    assert(audio_enabled && samples && frames && rate && channels);
+    ++pcm_batches;
+}
+
+static void advance(unsigned ticks)
+{
+    for (unsigned i = 0; i < ticks; ++i) app_tick(now += 0.004);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    directory = argv[1];
+    app_init();
+    assert(!strcmp(texts[1], "1") && !values[1]);  // GBC shelf and no loaded game
+    app_event(PHONE_EV_PAGE(3));
+    assert(values[0] == 1 && strstr(texts[0], ".gbc") && !strcmp(texts[7], "Game Boy Color"));
+    app_event(EV_DIGAMMA_CART0);
+    assert(values[1]);
+    app_event(PHONE_EV_PAGE(1));
+    assert(values[1] && !values[6]);  // The selected row cannot open Play's hints.
+
+    capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE;
+    advance(2);
+    assert(strstr(texts[5], "FruitBasket 0.2.4") && !pictures && !audio_enabled);
+    capabilities |= PH_CAP_PAD;
+    shown = pad_available = 1;
+    buttons = edges = PHONE_PAD_CROSS;
+    advance(4);
+    assert(strstr(texts[5], "Release the controller") && !audio_enabled);
+    buttons = 0;
+    advance(60);
+    assert(pictures > 2 && audio_enabled && pcm_batches > 0);
+    memcpy(baseline, last_frame, sizeof baseline);
+    buttons = edges = PHONE_PAD_RIGHT | PHONE_PAD_CROSS;
+    advance(40);
+    assert(memcmp(baseline, last_frame, sizeof baseline));
+
+    const int pictures_before_hide = pictures;
+    const int pcm_before_hide = pcm_batches;
+    shown = 0;
+    app_event(PHONE_EV_HIDDEN);
+    assert(!audio_enabled);
+    advance(60);
+    assert(pictures == pictures_before_hide && pcm_batches == pcm_before_hide);
+
+    shown = 1;
+    pad_available = 0;
+    advance(20);
+    assert(!audio_enabled && pictures == pictures_before_hide);
+    buttons = 0;
+    pad_available = 1;
+    advance(40);
+    assert(audio_enabled && pictures > pictures_before_hide);
+
+    buttons = edges = PHONE_PAD_L1;
+    advance(96);
+    assert(values[6] == 1);
+    buttons = PHONE_PAD_L1 | PHONE_PAD_R1;
+    edges = PHONE_PAD_R1;
+    advance(1);
+    assert(!audio_enabled && strstr(texts[2], "Unmute"));
+    buttons = 0;
+    advance(1);
+    assert(!values[6]);
+
+    app_event(PHONE_EV_PAGE(0));
+    assert(values[1] == 1);
+    app_event(PHONE_EV_PAGE(8));
+    assert(strstr(texts[0], "Pocket Black") && strstr(texts[1], "Integer") && strstr(texts[4], "Muted"));
+    app_event(EV_DIGAMMA_THEME);
+    assert(strstr(texts[0], "Atomic Purple") && strstr(texts[4], "Muted"));
+    app_event(EV_DIGAMMA_AUDIO);
+    assert(strstr(texts[4], "On"));
+    assert(strstr(texts[6], "PS5"));
+    app_event(EV_DIGAMMA_AUDIO_ROUTE);
+    assert(strstr(texts[6], "FruityMusic") && fruitymusic_enabled);
+    app_event(PHONE_EV_PAGE(0));
+    assert(!strcmp(texts[1], "1") && values[1] == 1);
+    app_event(PHONE_EV_PAGE(1));  // Resume from the start screen
+    assert(values[1] && !values[6]);
+    advance(30);
+    assert(audio_enabled && fruitymusic_enabled && strstr(texts[0], ".gbc") && !values[6]);
+
+    buttons = edges = PHONE_PAD_L1;
+    advance(96);
+    assert(values[6] == 1);
+    shown = 0;
+    app_event(PHONE_EV_HIDDEN);
+    assert(!audio_enabled && !values[6]);
+    shown = 1;
+    advance(100);
+    assert(!audio_enabled && !values[6]);  // A held L1 from the last view cannot reopen it.
+    buttons = 0;
+    advance(30);
+    assert(audio_enabled && !values[6]);
+    app_event(PHONE_EV_PAGE(0));
+    assert(!audio_enabled);
+    app_event(PHONE_EV_PAGE(8));
+    app_event(EV_DIGAMMA_AUDIO_ROUTE);
+    assert(strstr(texts[6], "PS5") && !fruitymusic_enabled);
+    puts("Stock Digamma app flow passed controller, playback, mute, output selection, and clean L1 hints.");
+}

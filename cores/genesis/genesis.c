@@ -4,7 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MD_WIDTH = 320, MD_HEIGHT = 480, MD_HEADER_END = 0x200 };
+enum {
+    MD_WIDTH = 320, MD_HEIGHT = 480, MD_HEADER_END = 0x200,
+    MD_MAX_FM_FRAMES = CLOWNMDEMU_FM_SAMPLE_RATE_PAL / 50 + 4,
+    MD_MAX_PSG_FRAMES = CLOWNMDEMU_PSG_SAMPLE_RATE_PAL / 50 + 4,
+};
 
 static ClownMDEmu *emu;
 static cc_u16l *cartridge;
@@ -12,6 +16,10 @@ static uint32_t palette[256];
 static uint32_t pixels[MD_HEIGHT][MD_WIDTH];
 static struct digamma_video video;
 static uint16_t input;
+static digamma_audio_sink audio_sink;
+static cc_s16l fm_audio[MD_MAX_FM_FRAMES * CLOWNMDEMU_FM_CHANNEL_COUNT];
+static cc_s16l psg_audio[MD_MAX_PSG_FRAMES];
+static size_t fm_frames, psg_frames;
 
 static void colour_updated(void *user, cc_u16f index, cc_u16f color)
 {
@@ -58,18 +66,47 @@ static cc_bool input_requested(void *user, cc_u8f player, ClownMDEmu_Button id)
     return player == 0 && (unsigned)id < CLOWNMDEMU_BUTTON_MAX && (input & buttons[id]);
 }
 
-static void discard_audio(void *user, ClownMDEmu *core, size_t frames,
-                          void (*generate)(ClownMDEmu *, cc_s16l *, size_t))
+static void collect_audio(ClownMDEmu *core, size_t frames,
+                          void (*generate)(ClownMDEmu *, cc_s16l *, size_t),
+                          cc_s16l *buffer, size_t capacity, unsigned channels, size_t *used)
 {
-    (void)user;
-    /* Still advance the sound chips; their timers affect emulated software. */
+    if (audio_sink) {
+        size_t available = capacity - *used;
+        size_t count = frames < available ? frames : available;
+        if (count) {
+            cc_s16l *destination = buffer + *used * channels;
+            memset(destination, 0, count * channels * sizeof(*destination));
+            generate(core, destination, count);
+            *used += count;
+            frames -= count;
+        }
+    }
+
+    /* Keep chip timers running even when Digamma is not collecting audio. */
     enum { BATCH = 256 };
-    cc_s16l scratch[BATCH * 2];
+    cc_s16l scratch[BATCH * CLOWNMDEMU_FM_CHANNEL_COUNT];
     while (frames) {
         size_t count = frames < BATCH ? frames : BATCH;
+        memset(scratch, 0, count * channels * sizeof(*scratch));
         generate(core, scratch, count);
         frames -= count;
     }
+}
+
+static void capture_fm(void *user, ClownMDEmu *core, size_t frames,
+                       void (*generate)(ClownMDEmu *, cc_s16l *, size_t))
+{
+    (void)user;
+    collect_audio(core, frames, generate, fm_audio, MD_MAX_FM_FRAMES,
+                  CLOWNMDEMU_FM_CHANNEL_COUNT, &fm_frames);
+}
+
+static void capture_psg(void *user, ClownMDEmu *core, size_t frames,
+                        void (*generate)(ClownMDEmu *, cc_s16l *, size_t))
+{
+    (void)user;
+    collect_audio(core, frames, generate, psg_audio, MD_MAX_PSG_FRAMES,
+                  CLOWNMDEMU_PSG_CHANNEL_COUNT, &psg_frames);
 }
 
 static void disabled_audio(void *user, ClownMDEmu *core, size_t frames,
@@ -85,8 +122,8 @@ static const ClownMDEmu_Callbacks callbacks = {
     .colour_updated = colour_updated,
     .scanline_rendered = scanline_rendered,
     .input_requested = input_requested,
-    .fm_audio_to_be_generated = discard_audio,
-    .psg_audio_to_be_generated = discard_audio,
+    .fm_audio_to_be_generated = capture_fm,
+    .psg_audio_to_be_generated = capture_psg,
     .pcm_audio_to_be_generated = disabled_audio,
     .cdda_audio_to_be_generated = disabled_audio,
 };
@@ -182,6 +219,43 @@ static int load(const uint8_t *rom, size_t size)
     return GB_CORE_LOAD_OK;
 }
 
+static void emit_audio(void)
+{
+    if (!audio_sink || !fm_frames) return;
+
+    static int16_t mixed[MD_MAX_FM_FRAMES * CLOWNMDEMU_FM_CHANNEL_COUNT];
+    size_t psg_index = 0;
+    size_t psg_left = fm_frames;
+    for (size_t i = 0; i < fm_frames; ++i) {
+        /* Average the faster mono PSG over each FM sample's interval.
+         * Both batches cover one video frame, despite different rounding in the chips. */
+        int32_t psg_sum = 0;
+        for (size_t pending = psg_frames; pending;) {
+            size_t span = pending < psg_left ? pending : psg_left;
+            psg_sum += (int32_t)psg_audio[psg_index] * (int32_t)span;
+            pending -= span;
+            psg_left -= span;
+            if (!psg_left) {
+                ++psg_index;
+                psg_left = fm_frames;
+            }
+        }
+        int32_t psg = psg_frames ? psg_sum / (int32_t)psg_frames / CLOWNMDEMU_PSG_VOLUME_DIVISOR : 0;
+        for (unsigned ch = 0; ch < CLOWNMDEMU_FM_CHANNEL_COUNT; ++ch) {
+            size_t index = i * CLOWNMDEMU_FM_CHANNEL_COUNT + ch;
+            int32_t sample = fm_audio[index] / CLOWNMDEMU_FM_VOLUME_DIVISOR + psg;
+            if (sample < INT16_MIN) sample = INT16_MIN;
+            if (sample > INT16_MAX) sample = INT16_MAX;
+            mixed[index] = (int16_t)sample;
+        }
+    }
+    unsigned rate = emu->configuration.tv_standard == CLOWNMDEMU_TV_STANDARD_PAL
+        ? CLOWNMDEMU_FM_SAMPLE_RATE_PAL : CLOWNMDEMU_FM_SAMPLE_RATE_NTSC;
+    audio_sink(mixed, fm_frames, rate, CLOWNMDEMU_FM_CHANNEL_COUNT);
+}
+
+static void set_audio(digamma_audio_sink sink) { audio_sink = sink; }
+
 static void frame(uint16_t keys)
 {
     if (!emu) return;
@@ -189,7 +263,9 @@ static void frame(uint16_t keys)
     input = keys;
     memset(pixels, 0, sizeof(pixels));
     video = (struct digamma_video){ .rgba = (const uint8_t *)pixels, .pitch = sizeof(pixels[0]) };
+    fm_frames = psg_frames = 0;
     ClownMDEmu_Iterate(emu);
+    emit_audio();
 }
 
 static struct digamma_video current_video(void) { return video; }
@@ -211,5 +287,5 @@ static struct digamma_battery battery(void)
 
 const struct digamma_core digamma_genesis_core = {
     .load = load, .frame = frame, .video = current_video, .rate = frame_rate,
-    .battery = battery, .close = close_game,
+    .battery = battery, .close = close_game, .set_audio = set_audio,
 };

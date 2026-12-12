@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "audio_input.h"
 #include "gb_core.h"
 
 enum digamma_button {
@@ -37,6 +38,8 @@ struct digamma_core {
     double (*rate)(void);
     struct digamma_battery (*battery)(void);
     void (*close)(void);
+    void (*set_audio)(digamma_audio_sink sink);
+    void (*frame_with_video)(uint16_t keys, int draw_video);
 };
 
 enum digamma_system {
@@ -48,6 +51,8 @@ enum digamma_system digamma_rom_system(const char *name);
 int digamma_load(enum digamma_system system, const char *rom_path, const char *save_path);
 const char *digamma_load_message(enum digamma_system system, int status);
 void digamma_frame(uint16_t keys);
+void digamma_frame_with_video(uint16_t keys, int draw_video);
+void digamma_set_audio_sink(digamma_audio_sink sink);
 double digamma_frame_seconds(void);
 struct digamma_video digamma_pixels(void);
 int digamma_save(void);

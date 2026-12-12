@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "audio_input.h"
+
 #define GB_CORE_WIDTH 160
 #define GB_CORE_HEIGHT 144
 
@@ -38,6 +40,7 @@ int gb_core_load(const char *rom_path, const char *save_path);
 const char *gb_core_load_message(int status);
 /* Advance one 70,224-cycle frame with the given buttons held. */
 void gb_core_frame(uint8_t keys);
+void gb_core_set_audio(digamma_audio_sink sink);
 /* Borrow the row-major RGBA frame until the next load or close. */
 const uint8_t *gb_core_pixels(void);
 /* Atomically write dirty battery RAM. Returns 0 on success. */

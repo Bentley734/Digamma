@@ -1,3 +1,13 @@
+/* Digamma's phone application. SPDX-License-Identifier: GPL-3.0-or-later */
+#include "app_gen.h"
+#include "audio.h"
+#include "controls_input.h"
+#include "phone.h"
+#include "presentation.h"
+#include "proto.h"
+#include "rom_library.h"
+#include "save_file.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,409 +16,514 @@
 #include <direct.h>
 #endif
 
-#include "app_gen.h"
-#include "phone.h"
-#include "frame.h"
-#include "emulation.h"
-#include "rom_library.h"
-#include "save_file.h"
-#include "video_timing.h"
+enum { HOME, PLAY, FIRST_LIBRARY, SETTINGS = FIRST_LIBRARY + DIGAMMA_SECTION_COUNT, PAGE_COUNT, ROWS = 5 };
+enum { HELP_SLOT = 6 };
+enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, PREF_COUNT };
+static const struct {
+    int action;
+    const char *file;
+    unsigned choices;
+} preferences[PREF_COUNT] = {
+    [THEME] = {EV_DIGAMMA_THEME, "theme", DIGAMMA_THEME_COUNT},
+    [SCALE] = {EV_DIGAMMA_SCALING, "scale", 2},
+    [VIDEO] = {EV_DIGAMMA_OUTPUT, "output", 2},
+    [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 2},
+    [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},
+    [AUDIO_ROUTE] = {EV_DIGAMMA_AUDIO_ROUTE, "audio-output", 2},
+};
+static const int row_events[ROWS] = {
+    EV_DIGAMMA_CART0, EV_DIGAMMA_CART1, EV_DIGAMMA_CART2, EV_DIGAMMA_CART3, EV_DIGAMMA_CART4,
+};
+static const char *const system_titles[DIGAMMA_SECTION_COUNT] = {
+    "Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis",
+};
+static const char *const setting_labels[PREF_COUNT][DIGAMMA_THEME_COUNT] = {
+    [THEME] = {"Theme · Pocket Black", "Theme · Atomic Purple", "Theme · Plain"},
+    [SCALE] = {"Scale · Integer", "Scale · Fit"},
+    [VIDEO] = {"Video · 30 FPS", "Video · Native"},
+    [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle"},
+    [MUTE] = {"Game audio · On", "Game audio · Muted"},
+    [AUDIO_ROUTE] = {"Output · PS5", "Output · FruityMusic"},
+};
 
-#define ROWS 5
-#define SYSTEMS_PAGE 0
-#define PLAY_PAGE 1
-#define FIRST_SECTION_PAGE 2
-#define IDLE_SECONDS 30.0
-#define SAVE_SECONDS 5.0
+struct shelf {
+    size_t items[DIGAMMA_ROM_LIMIT], count, first;
+    char selected[DIGAMMA_ROM_KEY_MAX + 1];
+};
+static struct {
+    struct digamma_rom_library library;
+    struct shelf shelves[DIGAMMA_SECTION_COUNT];
+    enum digamma_section section;
+    char rom_dir[DIGAMMA_PATH_CAP], save_dir[DIGAMMA_PATH_CAP];
+    char loaded[DIGAMMA_ROM_KEY_MAX + 1], notice[160];
+    unsigned settings[PREF_COUNT];
+    int page;
+} phone;
 
-static struct digamma_rom_library library;
-static char rom_directory[DIGAMMA_PATH_CAP], save_directory[DIGAMMA_PATH_CAP];
-static char selected[DIGAMMA_ROM_KEY_MAX + 1], loaded[DIGAMMA_ROM_KEY_MAX + 1];
-static char status[160];
-static size_t offset, section_count;
-static size_t section_rows[DIGAMMA_ROM_LIMIT];
-static enum digamma_section section = DIGAMMA_SECTION_COUNT;
-static uint16_t pending_buttons;
-static uint8_t frame[DIGAMMA_FRAME_BYTES];
-static enum digamma_system system_playing;
-static enum digamma_theme theme;
-static unsigned native_output, frames_since_video;
-static double elapsed, last_tick, last_input, next_picture, next_save;
-static double next_frame, frame_report;
-static unsigned frames_stepped, frames_sampled, frame_resyncs;
-static int page, idle, waiting_pad, first_picture;
+static struct {
+    enum digamma_system system;
+    struct digamma_l1_input help;
+    double next_core, next_send, next_save, next_audio_log, video_credit;
+    unsigned capture_steps, scale;
+    uint16_t edges;
+    int armed, running, audio_requested, picture_shown, skin_shown, suppress_start;
+    const char *audio_status;
+    uint8_t pixels[DIGAMMA_FRAME_BYTES];
+} play = {.scale = 3};
 
-static void publish_video_options(void)
+static int make_path(char out[DIGAMMA_PATH_CAP], const char *root, const char *leaf)
 {
-    phone_int(2, native_output * DIGAMMA_THEME_COUNT * 2 + theme * 2 +
-                 (page == PLAY_PAGE && first_picture));
+    int len = snprintf(out, DIGAMMA_PATH_CAP, "%s/%s", root, leaf);
+    return len >= 0 && len < DIGAMMA_PATH_CAP;
 }
 
-static int preference_path(char path[DIGAMMA_PATH_CAP], const char *name)
+static void mkdir_if_needed(const char *path)
 {
-    int size = snprintf(path, DIGAMMA_PATH_CAP, "%s/%s", phone_dir(), name);
-    return size < 0 || size >= DIGAMMA_PATH_CAP ? -1 : 0;
+    if (!path[0]) return;
+#ifdef _WIN32
+    _mkdir(path);
+#else
+    mkdir(path, 0777);
+#endif
 }
 
-static uint8_t read_preference(const char *name, unsigned count)
+static void set_notice(const char *message)
 {
-    char path[DIGAMMA_PATH_CAP];
-    uint8_t value = '0';
-    if (preference_path(path, name) || digamma_read_save(path, &value, 1) != GB_CORE_LOAD_OK ||
-        value < '0' || (unsigned)(value - '0') >= count) return 0;
-    return value - '0';
+    snprintf(phone.notice, sizeof phone.notice, "%s", message);
+    phone_text(5, message[0] ? phone.notice : " ");
+    phone_int(4, message[0] != 0);
 }
 
-static void display_name(char *out, size_t size, const char *name)
+static void show_name(int field, const char *name, int selected)
 {
-    size_t used = 0;
-    while (*name && used + 1 < size) {
-        unsigned char c = (unsigned char)*name++;
-        if (c == '~' || c < 32 || c == 127) continue;
-        out[used++] = (char)c;
+    char title[DIGAMMA_ROM_NAME_MAX + 3];
+    size_t len = 0;
+    if (selected) {
+        title[len++] = '>';
+        title[len++] = ' ';
     }
-    out[used] = '\0';
+    for (const unsigned char *ch = (const unsigned char *)digamma_rom_basename(name); *ch && len + 1 < sizeof title; ++ch) {
+        if (*ch >= 32 && *ch != 127 && *ch != '~') title[len++] = (char)*ch;
+    }
+    title[len] = '\0';
+    phone_text(field, len ? title : " ");
 }
 
-static void index_section(void)
+static void scan_roms(void)
 {
-    section_count = 0;
-    int found = 0;
-    for (size_t i = 0; i < library.count; i++) {
-        if (digamma_rom_section(library.names[i]) != section) continue;
-        section_rows[section_count++] = i;
-        if (!strcmp(selected, library.names[i])) found = 1;
-    }
-    if (!found) selected[0] = '\0';
-    if (offset >= section_count) offset = 0;
-}
-
-static void refresh_library(void)
-{
-    if (digamma_rom_scan(&library, rom_directory)) {
-        snprintf(status, sizeof status, "Cartridge folder unavailable");
-        memset(&library, 0, sizeof library);
-    } else {
-        status[0] = '\0';
-    }
-    offset = 0;
-    index_section();
-}
-
-static void show_systems(void)
-{
-    size_t counts[DIGAMMA_SECTION_COUNT];
-    memcpy(counts, library.omitted_by_section, sizeof counts);
-    for (size_t i = 0; i < library.count; i++) {
-        enum digamma_section group = digamma_rom_section(library.names[i]);
-        if (group < DIGAMMA_SECTION_COUNT) counts[group]++;
-    }
-    for (int i = 0; i < DIGAMMA_SECTION_COUNT; i++) {
-        char count[32];
-        snprintf(count, sizeof count, "%zu", counts[i]);
-        phone_text(i, count);
-    }
-    if (status[0]) phone_text(5, status);
-    phone_int(0, status[0] != '\0');
-    phone_int(1, 0);
-    publish_video_options();
-}
-
-static void show_library(void)
-{
-    unsigned count = 0;
-    for (unsigned row = 0; row < ROWS; row++) {
-        char text[DIGAMMA_ROM_NAME_MAX + 12] = " ";
-        if (offset + row < section_count) {
-            const char *name = library.names[section_rows[offset + row]];
-            int selection = !strcmp(name, selected);
-            if (selection) memcpy(text, "> ", 2);
-            display_name(text + (selection ? 2 : 0), sizeof text - (selection ? 2 : 0), digamma_rom_basename(name));
-            count++;
+    int error = !phone.rom_dir[0] || digamma_rom_scan(&phone.library, phone.rom_dir);
+    if (error) phone.library = (struct digamma_rom_library){0};
+    for (size_t j = 0; j < DIGAMMA_SECTION_COUNT; ++j) phone.shelves[j].count = 0;
+    for (size_t i = 0; i < phone.library.count; ++i) {
+        enum digamma_section section = digamma_rom_section(phone.library.names[i]);
+        if (section < DIGAMMA_SECTION_COUNT) {
+            struct shelf *shelf = &phone.shelves[section];
+            shelf->items[shelf->count++] = i;
         }
-        phone_text((int)row, text);
     }
-    phone_int(0, (int32_t)count);
-    phone_int(1, selected[0] != '\0');
-    phone_int(2, section);
+    for (size_t j = 0; j < DIGAMMA_SECTION_COUNT; ++j) {
+        struct shelf *shelf = &phone.shelves[j];
+        size_t index = 0;
+        if (shelf->selected[0]) {
+            for (; index < shelf->count; ++index)
+                if (!strcmp(shelf->selected, phone.library.names[shelf->items[index]])) break;
+            if (index == shelf->count) shelf->selected[0] = '\0';
+        }
+        if (shelf->first >= shelf->count) shelf->first = 0;
+    }
+    set_notice(error ? "Cartridge folder unavailable" : "");
+}
 
-    if (status[0]) {
-        phone_text(5, status);
-    } else if (!section_count && library.omitted_by_section[section]) {
-        phone_text(5, "Library limit reached before this system could be indexed.");
-    } else if (!section_count) {
-        char empty_label[100];
-        snprintf(empty_label, sizeof empty_label, "Add cartridges to roms/%s/, then choose Refresh.",
-                 digamma_section_folder(section));
-        phone_text(5, empty_label);
-    } else {
-        char count_label[100];
-        snprintf(count_label, sizeof count_label, "%zu–%zu of %zu%s", offset + 1, offset + count,
-                 section_count, library.omitted_by_section[section] ? " indexed. Library limit reached." : "");
-        phone_text(5, count_label);
+static void update_layout(void)
+{
+    unsigned mode = 72 + 6 * phone.settings[VIDEO] + 2 * phone.settings[THEME] + play.picture_shown
+                    + 12 * (play.scale - 2) + 36 * play.skin_shown + 72 * phone.settings[SCALE];
+    phone_int(2, (int32_t)mode);
+}
+
+static void show_shelves(void)
+{
+    for (int i = 0; i < DIGAMMA_SECTION_COUNT; ++i) {
+        char count[16];
+        snprintf(count, sizeof count, "%zu", phone.shelves[i].count + phone.library.omitted_by_section[i]);
+        phone_text(i == DIGAMMA_SECTION_GENESIS ? 6 : i, count);
+    }
+    phone_int(1, phone.loaded[0] != '\0');
+}
+
+static void show_settings(void)
+{
+    for (int i = 0; i < AUDIO_ROUTE; ++i)
+        phone_text(i, setting_labels[i][phone.settings[i]]);
+    phone_text(6, setting_labels[AUDIO_ROUTE][phone.settings[AUDIO_ROUTE]]);
+}
+
+static void show_cartridges(void)
+{
+    struct shelf *shelf = &phone.shelves[phone.section];
+    size_t rows = shelf->count - shelf->first;
+    if (rows > ROWS) rows = ROWS;
+    for (size_t i = 0; i < ROWS; ++i) {
+        const char *name = i < rows ? phone.library.names[shelf->items[shelf->first + i]] : "";
+        show_name((int)i, name, name[0] && !strcmp(name, shelf->selected));
+    }
+    phone_int(0, (int32_t)rows);
+    phone_int(1, shelf->selected[0] != '\0');
+    phone_text(7, system_titles[phone.section]);
+    if (phone.notice[0]) return;
+
+    char text[96];
+    if (rows)
+        snprintf(text, sizeof text, "%zu–%zu of %zu%s", shelf->first + 1, shelf->first + rows,
+                 shelf->count, phone.library.omitted_by_section[phone.section] ? " indexed" : "");
+    else
+        snprintf(text, sizeof text, "Add cartridges to roms/%s, then choose Refresh.",
+                 digamma_section_folder(phone.section));
+    phone_text(5, text);
+}
+
+static void update_audio(void)
+{
+    int wanted = play.running && !phone.settings[MUTE];
+    if (wanted == play.audio_requested) return;
+    play.audio_requested = wanted;
+    int result = digamma_audio_active(wanted);
+    digamma_set_audio_sink(wanted && !result ? digamma_audio_feed : NULL);
+    if (wanted && result) {
+        phone_log("Could not start the emulator audio worker");
+        set_notice("Audio could not start. Gameplay is still available.");
     }
 }
 
-static void close_cartridge(void)
+static void change_preference(enum preference setting)
 {
-    digamma_save();
-    digamma_close();
+    phone.settings[setting] = (phone.settings[setting] + 1) % preferences[setting].choices;
+    uint8_t value = '0' + phone.settings[setting];
+    char path[DIGAMMA_PATH_CAP];
+    if (!make_path(path, phone_dir(), preferences[setting].file) || digamma_replace_save(path, &value, 1))
+        set_notice("Could not write the preference");
+    else
+        set_notice("");
+    if (setting == AUDIO_ROUTE && digamma_audio_set_fruitymusic(phone.settings[AUDIO_ROUTE]))
+        set_notice("Could not start the FruityMusic source on port 9136");
+    update_audio();
+}
+
+static void show_mute_hint(void)
+{
+    phone_text(2, phone.settings[MUTE] ? "L1 + R1   Unmute audio" : "L1 + R1   Mute audio");
 }
 
 static void show_controls(void)
 {
-    const char *face = "D-pad  Move   ·   Cross  A   ·   Square  B";
-    const char *other = "L1  Select   ·   R1  Start   ·   Circle  Back";
-    if (system_playing == DIGAMMA_GBA)
-        other = "L2/R2  L/R   ·   L1  Select   ·   R1  Start\nCircle  Back";
-    else if (system_playing == DIGAMMA_SNES) {
-        face = "D-pad  Move   ·   Cross/Square  A/B\nTriangle/L3  X/Y   ·   L2/R2  L/R";
-    } else if (system_playing == DIGAMMA_GENESIS) {
-        face = "D-pad  Move   ·   Cross/Square/Triangle  A/B/C\nL2/R2/L3  X/Y/Z";
-        other = "L1  Mode   ·   R1  Start   ·   Circle  Back";
+    const char *face = phone.settings[BUTTONS] ? "Square A   Triangle B" : "Cross A   Square B";
+    const char *extra = "";
+    switch (play.system) {
+    case DIGAMMA_GBA: extra = "~n~L2 / R2   L / R"; break;
+    case DIGAMMA_SNES:
+        extra = phone.settings[BUTTONS] ? "~n~Cross / L3   X / Y" : "~n~Triangle / L3   X / Y";
+        break;
+    case DIGAMMA_GENESIS:
+        extra = phone.settings[BUTTONS] ? "~n~Cross C   L2 / R2 / L3 X / Y / Z" :
+                                          "~n~Triangle C   L2 / R2 / L3 X / Y / Z";
+        break;
+    default: break;
     }
-    phone_text(3, face);
-    phone_text(4, other);
-    phone_text(5, theme != DIGAMMA_THEME_PLAIN && first_picture ? " " : "Controller ready");
+    char text[128];
+    snprintf(text, sizeof text, "D-pad   Move~n~%s%s", face, extra);
+    phone_text(3, text);
+    const char *back = play.system == DIGAMMA_SNES ? "L2 / R2   L / R~n~R1 Start   Circle Back" :
+                       "R1 Start   Circle Back";
+    snprintf(text, sizeof text, "Tap L1   %s~n~%s",
+             play.system == DIGAMMA_GENESIS ? "Mode" : "Select", back);
+    phone_text(4, text);
+    show_mute_hint();
 }
 
-static int open_cartridge(void)
+static void save_battery(void)
 {
-    if (!selected[0]) return GB_CORE_LOAD_ARGS;
-    system_playing = digamma_rom_system(selected);
-    if (strcmp(loaded, selected)) {
-        char rom[DIGAMMA_PATH_CAP], battery[DIGAMMA_PATH_CAP];
-        if (digamma_rom_path(rom, rom_directory, selected, "") ||
-            digamma_rom_path(battery, save_directory, digamma_rom_basename(selected), ".sav"))
-            return GB_CORE_LOAD_ARGS;
-        loaded[0] = '\0';
-        int status = digamma_load(system_playing, rom, battery);
-        if (status != GB_CORE_LOAD_OK) return status;
-        strcpy(loaded, selected);
+    if (phone.loaded[0] && digamma_save()) {
+        phone_log("Could not write the cartridge save");
+        set_notice("Could not save this cartridge");
     }
-    pending_buttons = 0;
-    idle = waiting_pad = first_picture = 0;
-    frames_since_video = 0;
-    digamma_theme_begin(theme, frame);
-    elapsed = next_picture = 0;
-    next_frame = frame_report = 0;
-    frames_stepped = frames_sampled = frame_resyncs = 0;
-    last_input = last_tick = phone_now();
-    next_save = last_tick + SAVE_SECONDS;
-    return GB_CORE_LOAD_OK;
 }
 
-void app_init(void)
+static void reset_controls(void)
 {
-    snprintf(rom_directory, sizeof rom_directory, "%s/roms", phone_dir());
-    snprintf(save_directory, sizeof save_directory, "%s/saves", phone_dir());
-    theme = read_preference("theme", DIGAMMA_THEME_COUNT);
-    native_output = read_preference("output", 2);
-#ifdef _WIN32
-    _mkdir(rom_directory);
-    _mkdir(save_directory);
-#else
-    mkdir(rom_directory, 0777);
-    mkdir(save_directory, 0777);
-#endif
-    digamma_rom_create_folders(rom_directory);
-    atexit(close_cartridge);
-    refresh_library();
-    show_systems();
+    play.help = (struct digamma_l1_input){0};
+    play.edges = 0;
+    play.suppress_start = 0;
+    phone_int(HELP_SLOT, 0);
+}
+
+static void suspend_play(void)
+{
+    int was_running = play.running;
+    play.running = 0;
+    update_audio();
+    reset_controls();
+    if (!was_running) return;
+    digamma_present_reset();
+    phone_picture(PIC_DISPLAY, NULL, 0);
+    play.picture_shown = play.skin_shown = 0;
+    update_layout();
+    save_battery();
+}
+
+static int open_cartridge(const char *key)
+{
+    if (!key[0]) return GB_CORE_LOAD_ARGS;
+    if (!strcmp(key, phone.loaded)) return GB_CORE_LOAD_OK;
+    char rom[DIGAMMA_PATH_CAP], save[DIGAMMA_PATH_CAP];
+    if (!phone.rom_dir[0] || !phone.save_dir[0] ||
+        digamma_rom_path(rom, phone.rom_dir, key, "") ||
+        digamma_rom_path(save, phone.save_dir, digamma_rom_basename(key), ".sav")) return GB_CORE_LOAD_ARGS;
+    int result = digamma_load(digamma_rom_system(key), rom, save);
+    if (!result) {
+        snprintf(phone.loaded, sizeof phone.loaded, "%s", key);
+        play.system = digamma_rom_system(key);
+    } else if (!digamma_pixels().rgba) {
+        phone.loaded[0] = '\0';
+    }
+    return result;
+}
+
+static void enter_page(int next)
+{
+    int previous = phone.page;
+    if (previous == PLAY) suspend_play();
+    play.armed = 0;
+    phone.page = next;
+    set_notice("");
+    if (next == HOME) {
+        show_shelves();
+    } else if (next == SETTINGS) {
+        show_settings();
+    } else if (next == PLAY) {
+        const char *key = previous == HOME || previous == PLAY ? phone.loaded : phone.shelves[phone.section].selected;
+        reset_controls();
+        play.scale = 3;
+        play.picture_shown = play.skin_shown = 0;
+        update_layout();
+        int result = open_cartridge(key);
+        show_name(0, key, 0);
+        if (result) {
+            const char *error = digamma_load_message(digamma_rom_system(key), result);
+            phone_log("Cartridge load failed: %s", error);
+            set_notice(error);
+        } else {
+            phone.section = digamma_rom_section(key);
+            play.armed = 1;
+            show_controls();
+            phone_log("Cartridge ready");
+        }
+    } else {
+        if (previous != PLAY) phone.section = next - FIRST_LIBRARY;
+        show_cartridges();
+    }
+}
+
+static int pad_ready(uint16_t *held, uint16_t *edges)
+{
+    uint16_t buttons = 0, newly_pressed = 0;
+    int fresh = phone_pad_state(&buttons, &newly_pressed);
+    *held = fresh ? digamma_from_phone_pad(buttons) : 0;
+    *edges = fresh ? digamma_from_phone_pad(newly_pressed) : 0;
+    return fresh && (play.running || buttons == 0);
+}
+
+static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
+{
+    int was_help = digamma_help_visible(&play.help);
+    digamma_l1_filter(&play.help, now, held, edges);
+    int show_help = digamma_help_visible(&play.help);
+    if (was_help != show_help) phone_int(HELP_SLOT, show_help);
+    if (show_help && !play.suppress_start && (*edges & DIGAMMA_START)) {
+        change_preference(MUTE);
+        show_mute_hint();
+        play.suppress_start = 1;
+    }
+    if (play.suppress_start) {
+        play.suppress_start = !!(*held & DIGAMMA_START);
+        *held &= ~DIGAMMA_START;
+        *edges &= ~DIGAMMA_START;
+    }
+    if (phone.settings[BUTTONS]) {
+        *held = digamma_square_triangle(*held);
+        *edges = digamma_square_triangle(*edges);
+    }
+}
+
+static void run_frame_clock(double now, uint16_t held)
+{
+    const double interval = digamma_frame_seconds();
+    if (now - play.next_core > 0.150 || play.next_core - now > 0.150) {
+        play.next_core = now;
+        play.edges = 0;
+    }
+    unsigned frames = 0;
+    while (now + 0.000001 >= play.next_core && frames < 3) {
+        play.next_core += interval;
+        ++frames;
+    }
+    if (!frames) return;
+    play.capture_steps += frames;
+    play.video_credit += frames * interval;
+    const int caught_up = play.next_core > now;
+    const int capture = caught_up && (!play.picture_shown || (phone.settings[VIDEO] ?
+        play.video_credit + 0.000001 >= 1.0 / 30.0 : play.capture_steps >= 2));
+    for (unsigned i = 0; i < frames; ++i) {
+        digamma_frame_with_video(held | play.edges, capture && i + 1 == frames);
+        play.edges = 0;
+    }
+    if (!capture) return;
+    struct digamma_video video = digamma_pixels();
+    unsigned scale = phone.settings[SCALE] ? play.scale : digamma_video_scale(video, play.system, phone.settings[THEME]);
+    if (digamma_present_submit(video, play.system, phone.settings[SCALE], scale)) return;
+    play.capture_steps = 0;
+    play.video_credit = play.video_credit > 2.0 / 30.0 ? 0 : play.video_credit - 1.0 / 30.0;
+    if (play.video_credit < 0) play.video_credit = 0;
+}
+
+static void present_frame(double now)
+{
+    if (now - play.next_send > 1.0 / 30.0 || play.next_send - now > 1.0 / 30.0)
+        play.next_send = now;
+    if (now < play.next_send) return;
+    unsigned scale;
+    if (!digamma_present_take(play.pixels, &scale)) return;
+    play.next_send += 1.0 / 30.0;
+    if (phone_picture(PIC_DISPLAY, play.pixels, sizeof play.pixels)) {
+        set_notice("FruitBasket could not display a frame");
+        return;
+    }
+    if (!play.picture_shown || play.scale != scale) {
+        play.scale = scale;
+        play.picture_shown = 1;
+        update_layout();
+    }
 }
 
 void app_tick(double now)
 {
-    if (page != PLAY_PAGE || !loaded[0] || strcmp(loaded, selected)) return;
-    uint16_t held, pressed;
-    if (!phone_pad_state_extended(&held, &pressed)) {
-        if (!waiting_pad) {
-            waiting_pad = 1;
-            pending_buttons = 0;
-            elapsed = 0;
-            next_frame = frame_report = 0;
-            frames_stepped = frames_sampled = frame_resyncs = 0;
-            if (digamma_save()) phone_log("Battery save failed");
-            phone_text(5, "Waiting for controller input. Use FruitBasket-compat10.");
-        }
+    if (phone.page != PLAY || !play.armed) return;
+    if (!phone_live_picture_supported() || !(phone_host_caps() & PH_CAP_PAD)) {
+        suspend_play();
+        set_notice("Update to official FruitBasket 0.2.4 for live play");
         return;
     }
-    if (waiting_pad) {
-        waiting_pad = 0;
-        last_input = last_tick = now;
-        if (!idle) show_controls();
-    }
-    if (system_playing != DIGAMMA_GB && system_playing != DIGAMMA_NES && !phone_pad_extended()) {
-        phone_text(5, "Load FruitBasket-compat10 for this system's controls.");
+    if (!phone_live_picture_visible()) {
+        suspend_play();
         return;
     }
-    const int native_deadline = phone_video_deadline();
-    if (held || pressed || (idle && native_deadline)) {
-        last_input = now;
-        if (idle) {
-            idle = 0;
-            last_tick = now;
-            show_controls();
-        }
-    }
-    if (!native_deadline && now - last_input > IDLE_SECONDS) {
-        if (!idle) {
-            idle = 1;
-            pending_buttons = 0;
-            if (digamma_save()) phone_log("Battery save failed");
-            phone_text(5, "Paused. Press a controller button to resume.");
-        }
-        return;
-    }
-    if (idle) return;
-
-    pending_buttons |= pressed;
-    double dt = now - last_tick;
-    last_tick = now;
-    const double frame_seconds = digamma_frame_seconds();
-    unsigned steps = 0;
-    if (native_deadline) {
-        if (!next_frame) next_frame = now + frame_seconds;
-        if (!frame_report) frame_report = now;
-        steps = fb_native_steps(now, &next_frame, frame_seconds, &frame_resyncs);
-        frames_stepped += steps;
-    } else {
-        next_frame = 0;
-        if (dt > 0) elapsed += dt < 0.25 ? dt : 0.25;
-        while (elapsed >= frame_seconds) {
-            steps++;
-            elapsed -= frame_seconds;
-        }
-    }
-    for (unsigned i = 0; i < steps; i++) {
-        digamma_frame(held | pending_buttons);
-        pending_buttons = 0;
-    }
-    frames_since_video += steps;
-    const int sample_native = steps && (native_output || !first_picture || frames_since_video >= 2);
-    if (phone_video_native() ? sample_native : fb_frame_due(now, &next_picture, phone_video_interval())) {
-        struct digamma_video video = digamma_pixels();
-        int encoded = theme == DIGAMMA_THEME_PLAIN ? digamma_encode_video(video, system_playing, frame) :
-                                                      digamma_encode_themed_video(video, system_playing, frame);
-        if (!encoded) {
-            if (phone_picture(PIC_DISPLAY, frame, sizeof frame))
-                phone_text(5, "Video update failed");
-            else {
-                frames_since_video = 0;
-                frames_sampled += native_deadline;
-                if (!first_picture) {
-                    first_picture = 1;
-                    publish_video_options();
-                    if (theme != DIGAMMA_THEME_PLAIN) phone_text(5, " ");
-                    phone_log("Cartridge rendered; submitted the first frame to FruitBasket");
-                }
-            }
-        }
-    }
-    if (now >= next_save) {
-        if (digamma_save()) phone_text(5, "Could not write the cartridge save");
-        next_save = now + SAVE_SECONDS;
-    }
-    if (native_deadline && now - frame_report >= 5) {
-        phone_log("Native %.3f Hz: %u emulated frames, %u video samples in %.2f s, %u timeline resyncs",
-                  1.0 / frame_seconds, frames_stepped, frames_sampled, now - frame_report, frame_resyncs);
-        frame_report = now;
-        frames_stepped = frames_sampled = frame_resyncs = 0;
-    }
-}
-
-double app_native_deadline(void)
-{
-    return page == PLAY_PAGE && !waiting_pad && !idle && loaded[0] && !strcmp(loaded, selected) ? next_frame : 0;
-}
-
-void app_event(int ev)
-{
-    if (ev >= PHONE_EV_PAGE(0) && ev < PHONE_EV_PAGE(8)) {
-        const int previous = page;
-        int new_page = ev - PHONE_EV_PAGE(0);
-        if (page == PLAY_PAGE && new_page != PLAY_PAGE) {
-            pending_buttons = 0;
-            if (digamma_save())
-                snprintf(status, sizeof status, "Could not write the cartridge save");
-            phone_picture(PIC_DISPLAY, NULL, 0);
-        }
-        page = new_page;
-        first_picture = 0;
-        if (page == SYSTEMS_PAGE) {
-            show_systems();
-        } else if (page == PLAY_PAGE) {
-            publish_video_options();
-            char name[sizeof selected];
-            display_name(name, sizeof name, digamma_rom_basename(selected));
-            phone_text(0, name);
-            phone_text(3, " ");
-            phone_text(4, " ");
-            int status = open_cartridge();
-            if (status != GB_CORE_LOAD_OK) {
-                const char *message = digamma_load_message(system_playing, status);
-                phone_log("Cartridge load failed: %s", message);
-                phone_text(5, message);
-            } else {
-                phone_log("Cartridge loaded");
-                show_controls();
-            }
-        } else if (page < FIRST_SECTION_PAGE + DIGAMMA_SECTION_COUNT) {
-            // All section pages share one list. Circle from Play opens its common page
-            // and keeps the filter, selection and scroll position from the cartridge.
-            enum digamma_section chosen = page - FIRST_SECTION_PAGE;
-            if ((previous != PLAY_PAGE || section == DIGAMMA_SECTION_COUNT) && section != chosen) {
-                section = chosen;
-                selected[0] = '\0';
-                offset = 0;
-                index_section();
-            }
-            show_library();
-        }
-        return;
-    }
-
-    if (page == PLAY_PAGE) return;
-    if (ev == EV_DIGAMMA_REFRESH) {
-        refresh_library();
-        if (page == SYSTEMS_PAGE) show_systems();
-        else show_library();
-        return;
-    }
-
-    if (page == SYSTEMS_PAGE && (ev == EV_DIGAMMA_THEME || ev == EV_DIGAMMA_OUTPUT)) {
-        const char *name;
-        uint8_t value;
-        if (ev == EV_DIGAMMA_THEME) {
-            theme = (theme + 1) % DIGAMMA_THEME_COUNT;
-            name = "theme";
-            value = '0' + theme;
-        } else {
-            native_output = !native_output;
-            name = "output";
-            value = '0' + native_output;
-        }
-        char path[DIGAMMA_PATH_CAP];
-        if (preference_path(path, name) || digamma_replace_save(path, &value, 1))
-            snprintf(status, sizeof status, "Could not save the video preference");
-        else
-            status[0] = '\0';
-        show_systems();
-        return;
-    }
-    if (page == SYSTEMS_PAGE) return;
-
-    static const int carts[ROWS] = { EV_DIGAMMA_CART0, EV_DIGAMMA_CART1, EV_DIGAMMA_CART2, EV_DIGAMMA_CART3, EV_DIGAMMA_CART4 };
-    for (size_t i = 0; i < ROWS && offset + i < section_count; i++) {
-        if (ev == carts[i]) {
-            strcpy(selected, library.names[section_rows[offset + i]]);
-            status[0] = '\0';
-            show_library();
+    uint16_t buttons, edges;
+    int ready = pad_ready(&buttons, &edges);
+    if (!play.running) {
+        if (!ready) {
+            set_notice("Release the controller buttons to play");
             return;
         }
+        set_notice("");
+        edges = 0;
+        play.running = play.skin_shown = 1;
+        play.next_core = play.next_send = now;
+        play.next_save = now + 5.0;
+        play.video_credit = 0;
+        play.capture_steps = 0;
+        play.audio_status = NULL;
+        update_layout();
+        update_audio();
     }
-    if (ev == EV_DIGAMMA_PREV && offset) offset -= ROWS;
-    else if (ev == EV_DIGAMMA_NEXT && offset + ROWS < section_count) offset += ROWS;
-    else return;
-    show_library();
+    if (ready) handle_buttons(now, &buttons, &edges);
+    else reset_controls();
+    play.edges |= edges;
+    run_frame_clock(now, buttons);
+    present_frame(now);
+    if (now >= play.next_save) {
+        save_battery();
+        play.next_save = now + 5.0;
+    }
+    const char *audio_status = digamma_audio_status();
+    const int audio_changed = play.audio_status != audio_status;
+    if (audio_changed) {
+        play.audio_status = audio_status;
+        if (audio_status && audio_status[0]) phone_log("Audio: %s", audio_status);
+    }
+    if (play.audio_requested && (audio_changed || now >= play.next_audio_log)) {
+        struct digamma_audio_stats stats;
+        digamma_audio_stats(&stats);
+        phone_log("Audio diagnostics: init=%08x background=%08x main=%08x volume=%08x output_error=%08x input=%llu sent=%llu peak=%u",
+                  (unsigned)stats.init_result, (unsigned)stats.background_result, (unsigned)stats.main_result,
+                  (unsigned)stats.volume_result, (unsigned)stats.output_error,
+                  (unsigned long long)stats.input_frames, (unsigned long long)stats.output_frames, stats.peak);
+        play.next_audio_log = now + (audio_changed ? 2.0 : 5.0);
+    }
+}
+
+void app_event(int event)
+{
+    if (event == PHONE_EV_HIDDEN || event == PHONE_EV_GAME) {
+        if (phone.page == PLAY) suspend_play();
+        return;
+    }
+    if (event >= PHONE_EV_PAGE(0) && event < PHONE_EV_PAGE(PAGE_COUNT)) {
+        enter_page(event - PHONE_EV_PAGE(0));
+        return;
+    }
+    if (phone.page == PLAY) return;
+    if (phone.page == SETTINGS) {
+        for (size_t i = 0; i < PREF_COUNT; ++i) {
+            if (event != preferences[i].action) continue;
+            change_preference((enum preference)i);
+            show_settings();
+            return;
+        }
+        return;
+    }
+    if (event == EV_DIGAMMA_REFRESH) {
+        scan_roms();
+        if (phone.page == HOME) show_shelves();
+        else show_cartridges();
+        return;
+    }
+    if (phone.page == HOME) return;
+    struct shelf *shelf = &phone.shelves[phone.section];
+    if (event == EV_DIGAMMA_PREV && shelf->first >= ROWS) shelf->first -= ROWS;
+    if (event == EV_DIGAMMA_NEXT && shelf->first + ROWS < shelf->count) shelf->first += ROWS;
+    for (size_t i = 0; i < ROWS && shelf->first + i < shelf->count; ++i) {
+        if (event == row_events[i])
+            snprintf(shelf->selected, sizeof shelf->selected, "%s", phone.library.names[shelf->items[shelf->first + i]]);
+    }
+    set_notice("");
+    show_cartridges();
+}
+
+static void shutdown_app(void)
+{
+    suspend_play();
+    save_battery();
+    digamma_close();
+    digamma_audio_shutdown();
+    digamma_present_shutdown();
+}
+
+void app_init(void)
+{
+    if (!make_path(phone.rom_dir, phone_dir(), "roms")) phone.rom_dir[0] = '\0';
+    if (!make_path(phone.save_dir, phone_dir(), "saves")) phone.save_dir[0] = '\0';
+    mkdir_if_needed(phone.rom_dir);
+    mkdir_if_needed(phone.save_dir);
+    if (phone.rom_dir[0]) digamma_rom_create_folders(phone.rom_dir);
+    for (size_t i = 0; i < PREF_COUNT; ++i) {
+        char path[DIGAMMA_PATH_CAP];
+        uint8_t value;
+        if (make_path(path, phone_dir(), preferences[i].file) &&
+            !digamma_read_save(path, &value, 1) && value >= '0' &&
+            (unsigned)(value - '0') < preferences[i].choices) phone.settings[i] = value - '0';
+    }
+    atexit(shutdown_app);
+    scan_roms();
+    if (phone.settings[AUDIO_ROUTE] && digamma_audio_set_fruitymusic(1))
+        set_notice("Could not start the FruityMusic source on port 9136");
+    show_shelves();
 }

@@ -10,6 +10,8 @@ static struct digamma_video video;
 static struct retro_game_info_ext game;
 static uint16_t input;
 static double rate;
+static unsigned audio_rate;
+static digamma_audio_sink audio_sink;
 static bool loaded;
 
 static struct retro_vfs_file_handle *deny_open(const char *path, unsigned mode, unsigned hints)
@@ -89,11 +91,14 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
            id < sizeof(buttons) / sizeof(buttons[0]) && (input & buttons[id]);
 }
 
-static size_t silence(const int16_t *samples, size_t frames)
+static size_t audio_batch(const int16_t *samples, size_t frames)
 {
-    (void)samples;
+    if (audio_sink && audio_rate && samples && frames)
+        audio_sink(samples, frames, audio_rate, 2);
     return frames;
 }
+
+static void set_audio(digamma_audio_sink sink) { audio_sink = sink; }
 
 static uint64_t rom_section_size(unsigned lower, unsigned upper, unsigned unit)
 {
@@ -117,6 +122,7 @@ static void close_game(void)
     loaded = false;
     input = 0;
     rate = 0;
+    audio_rate = 0;
     video = (struct digamma_video){ 0 };
     game = (struct retro_game_info_ext){ 0 };
 }
@@ -148,7 +154,7 @@ static int load(const uint8_t *rom, size_t size)
     const struct retro_game_info info = { .path = game.full_path, .data = rom, .size = size };
     retro_set_environment(environment);
     retro_set_video_refresh(video_refresh);
-    retro_set_audio_sample_batch(silence);
+    retro_set_audio_sample_batch(audio_batch);
     retro_set_input_poll(input_poll);
     retro_set_input_state(input_state);
     retro_init();
@@ -162,6 +168,8 @@ static int load(const uint8_t *rom, size_t size)
     struct retro_system_av_info av = { 0 };
     retro_get_system_av_info(&av);
     rate = av.timing.fps;
+    if (av.timing.sample_rate >= 8000 && av.timing.sample_rate <= 192000)
+        audio_rate = (unsigned)(av.timing.sample_rate + 0.5);
     return GB_CORE_LOAD_OK;
 }
 
@@ -188,5 +196,5 @@ static struct digamma_battery battery(void)
 
 const struct digamma_core digamma_nes_core = {
     .load = load, .frame = frame, .video = current_video, .rate = frame_rate,
-    .battery = battery, .close = close_game,
+    .battery = battery, .close = close_game, .set_audio = set_audio,
 };

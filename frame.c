@@ -2,7 +2,6 @@
 // Copyright (C) 2026 hadobedo. GPL-3.0-or-later (see LICENSE).
 #include <string.h>
 #include "frame.h"
-#include "themes_gen.h"
 
 // ---- BC7 mode 6 (one subset, RGBA 7+7 bit endpoints with a p-bit each, 4-bit indices) ----
 static const int W4[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
@@ -118,48 +117,117 @@ static void encode_cached(const uint8_t block[16][4], uint8_t out[16])
     memcpy(out, entry->encoded, sizeof entry->encoded);
 }
 
-struct frame_box { unsigned x, y, w, h; };
-
 static int valid_video(struct digamma_video video)
 {
     return video.rgba && video.width && video.height && video.width <= 1024 && video.height <= 1024 &&
            video.pitch >= video.width * 4u && video.pitch <= 4096;
 }
 
-static void encode_box(struct digamma_video video, struct frame_box area, struct frame_box game,
-                       uint8_t out[DIGAMMA_FRAME_BYTES])
+struct frame_grid {
+    unsigned width, height, step;  // A zero step selects proportional sampling.
+};
+
+static struct frame_grid integer_frame_grid(struct digamma_video video)
 {
-    unsigned columns[256];
-    for (unsigned x = game.x; x < game.x + game.w; ++x)
-        columns[x] = (x - game.x) * video.width / game.w * 4;
-    static const uint8_t black[16] = {0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255};
-    for (unsigned by = area.y / 4; by < (area.y + area.h) / 4; by++) {
+    struct frame_grid grid = {video.width, video.height, 1};
+    /* A 512px SNES raster or a 320px Genesis mode cannot fit in one
+     * texture at 1:1. Divide both axes by the same integer throughout. */
+    while (grid.width > DIGAMMA_FRAME_SIDE || grid.height > DIGAMMA_FRAME_SIDE) {
+        grid.width = (grid.width + 1) / 2;
+        grid.height = (grid.height + 1) / 2;
+        grid.step *= 2;
+    }
+    return grid;
+}
+
+unsigned digamma_video_scale(struct digamma_video video, enum digamma_system system,
+                             enum digamma_theme theme)
+{
+    (void)theme;
+    if (!valid_video(video)) return 3;
+    const struct frame_grid grid = integer_frame_grid(video);
+    if (system == DIGAMMA_SNES && grid.step > 1) return 2;
+    if ((system == DIGAMMA_GB || (system == DIGAMMA_GENESIS && grid.step > 1)) &&
+        grid.width * 4 <= 820 && grid.height * 4 <= 800)
+        return 4;
+    return 3;
+}
+
+static struct frame_grid proportional_frame_grid(struct digamma_video video)
+{
+    enum { FIT_WIDTH = DIGAMMA_FRAME_SIDE, FIT_HEIGHT = 240 };
+    // Match the limiting axis. Round only the other dimension to a texel.
+    struct frame_grid grid = {FIT_WIDTH, FIT_HEIGHT, 0};
+    if (video.width * FIT_HEIGHT >= video.height * FIT_WIDTH) {
+        grid.height = (video.height * FIT_WIDTH + video.width / 2) / video.width;
+        if (!grid.height) grid.height = 1;
+    } else {
+        grid.width = (video.width * FIT_HEIGHT + video.height / 2) / video.height;
+        if (!grid.width) grid.width = 1;
+    }
+    return grid;
+}
+
+static unsigned sample_position(unsigned index, unsigned source, unsigned target, unsigned step)
+{
+    if (step) return index * step;
+    // Nearest source sample to the center of this target texel.
+    return ((2 * index + 1) * source) / (2 * target);
+}
+
+static void encode_video_grid(struct digamma_video video, struct frame_grid grid,
+                              uint8_t out[DIGAMMA_FRAME_BYTES])
+{
+    const int contiguous = grid.step == 1 || (!grid.step && grid.width == video.width);
+    unsigned x_offset[DIGAMMA_FRAME_SIDE], y_offset[DIGAMMA_FRAME_SIDE];
+    for (unsigned x = 0; x < grid.width; x++)
+        x_offset[x] = sample_position(x, video.width, grid.width, grid.step) * 4;
+    for (unsigned y = 0; y < grid.height; y++)
+        y_offset[y] = sample_position(y, video.height, grid.height, grid.step) * (unsigned)video.pitch;
+    const unsigned left = (DIGAMMA_FRAME_SIDE - grid.width) / 2;
+    const unsigned top = (DIGAMMA_FRAME_SIDE - grid.height) / 2;
+    const unsigned right = left + grid.width;
+    const unsigned bottom = top + grid.height;
+    static const uint8_t transparent[16] = {0};
+    static const uint8_t transparent_bc7[16] = {0x40};
+    for (unsigned by = 0; by < DIGAMMA_FRAME_SIDE / 4; ++by) {
+        const unsigned y0 = by * 4;
+        const int outside_row = y0 + 4 <= top || y0 >= bottom;
         const uint8_t *rows[4] = {0};
         for (unsigned y = 0; y < 4; y++) {
-            const unsigned row = by * 4 + y;
-            if (row >= game.y && row < game.y + game.h)
-                rows[y] = video.rgba + (row - game.y) * video.height / game.h * video.pitch;
+            const unsigned row = y0 + y;
+            if (row >= top && row < bottom)
+                rows[y] = video.rgba + y_offset[row - top];
         }
-        for (unsigned bx = area.x / 4; bx < (area.x + area.w) / 4; bx++) {
+        for (unsigned bx = 0; bx < DIGAMMA_FRAME_SIDE / 4; ++bx) {
+            const unsigned x0 = bx * 4;
+            uint8_t *encoded = out + swz(bx, by) * 16;
+            if (outside_row || x0 + 4 <= left || x0 >= right) {
+                memcpy(encoded, transparent_bc7, sizeof transparent_bc7);
+                continue;
+            }
             uint8_t block[16][4];
-            const unsigned left = bx * 4;
-            const int inside = left >= game.x && left + 4 <= game.x + game.w;
+            const int inside = x0 >= left && x0 + 4 <= right;
             for (unsigned y = 0; y < 4; y++) {
                 if (!rows[y]) {
-                    memcpy(&block[y * 4], black, sizeof black);
-                } else if (inside) {
-                    for (unsigned x = 0; x < 4; x++)
-                        memcpy(block[y * 4 + x], rows[y] + columns[left + x], 4);
+                    memcpy(&block[y * 4], transparent, sizeof transparent);
+                } else if (inside && contiguous) {
+                    memcpy(&block[y * 4], rows[y] + (x0 - left) * 4, 16);
+                    for (unsigned x = 0; x < 4; ++x) block[y * 4 + x][3] = 255;
                 } else {
                     for (unsigned x = 0; x < 4; x++) {
-                        const unsigned column = left + x;
-                        const uint8_t *pixel = column >= game.x && column < game.x + game.w ?
-                                               rows[y] + columns[column] : black;
-                        memcpy(block[y * 4 + x], pixel, 4);
+                        const unsigned column = x0 + x;
+                        if (inside || (column >= left && column < right)) {
+                            const uint8_t *pixel = rows[y] + x_offset[column - left];
+                            memcpy(block[y * 4 + x], pixel, 3);
+                            block[y * 4 + x][3] = 255;
+                        } else {
+                            memcpy(block[y * 4 + x], transparent, 4);
+                        }
                     }
                 }
             }
-            encode_cached(block, out + swz(bx, by) * 16);
+            encode_cached(block, encoded);
         }
     }
 }
@@ -167,37 +235,16 @@ static void encode_box(struct digamma_video video, struct frame_box area, struct
 int digamma_encode_video(struct digamma_video video, enum digamma_system system,
                           uint8_t out[DIGAMMA_FRAME_BYTES])
 {
-    if (!valid_video(video)) return -1;
-    /* The texture is square but the phone paints it into a 720x648 widget. */
-    unsigned height = 256;
-    if (system == DIGAMMA_GBA) height = 256 * 10 * 2 / (9 * 3);
-    else if (system != DIGAMMA_GB) height = 256 * 10 * 3 / (9 * 4);
-    encode_box(video, (struct frame_box){0, 0, 256, 256},
-               (struct frame_box){0, (256 - height) / 2, 256, height}, out);
+    (void)system;
+    if (!out || !valid_video(video)) return -1;
+    encode_video_grid(video, integer_frame_grid(video), out);
     return 0;
 }
 
-void digamma_theme_begin(enum digamma_theme theme, uint8_t out[DIGAMMA_FRAME_BYTES])
+int digamma_encode_fit_video(struct digamma_video video, uint8_t out[DIGAMMA_FRAME_BYTES])
 {
-    if (theme == DIGAMMA_THEME_POCKET_BLACK) memcpy(out, theme_pocket_black, DIGAMMA_FRAME_BYTES);
-    if (theme == DIGAMMA_THEME_ATOMIC_PURPLE) memcpy(out, theme_atomic_purple, DIGAMMA_FRAME_BYTES);
-}
-
-int digamma_encode_themed_video(struct digamma_video video, enum digamma_system system,
-                                 uint8_t out[DIGAMMA_FRAME_BYTES])
-{
-    if (!valid_video(video)) return -1;
-    const struct frame_box area = {THEME_GAME_LEFT, THEME_GAME_TOP, THEME_GAME_WIDTH, THEME_GAME_HEIGHT};
-    const unsigned ratio_w = system == DIGAMMA_GB ? 10 : system == DIGAMMA_GBA ? 3 : 4;
-    const unsigned ratio_h = system == DIGAMMA_GB ? 9 : system == DIGAMMA_GBA ? 2 : 3;
-    const unsigned texture_w = ratio_w * THEME_VIEW_HEIGHT;
-    const unsigned texture_h = ratio_h * THEME_VIEW_WIDTH;
-    struct frame_box game = area;
-    if (area.w * texture_h > area.h * texture_w) game.w = area.h * texture_w / texture_h;
-    else game.h = area.w * texture_h / texture_w;
-    game.x += (area.w - game.w) / 2;
-    game.y += (area.h - game.h) / 2;
-    encode_box(video, area, game, out);
+    if (!out || !valid_video(video)) return -1;
+    encode_video_grid(video, proportional_frame_grid(video), out);
     return 0;
 }
 
