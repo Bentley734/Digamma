@@ -409,7 +409,7 @@ void app_tick(double now)
     if (phone.page != PLAY || !play.armed) return;
     if (!phone_live_picture_supported() || !(phone_host_caps() & PH_CAP_PAD)) {
         suspend_play();
-        set_notice("Update to official FruitBasket 0.2.4 for live play");
+        set_notice("Update to official FruitBasket 0.2.5 or later");
         return;
     }
     if (!phone_live_picture_visible()) {

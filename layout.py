@@ -155,9 +155,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=str(ROOT / "icon.webp"), version="0.3.3",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=str(ROOT / "icon.webp"), version="0.3.4",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Optional live audio source for FruityMusic",
+    changes="New Digamma home and store icon",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0},
 )
 

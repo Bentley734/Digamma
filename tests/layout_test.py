@@ -72,11 +72,15 @@ def main():
                        env={**os.environ, "FRUITBASKET": str(sdk)})
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.3.3"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.3.4"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         assert "PIC_DISPLAY 0" in (target / "app_gen.h").read_text(encoding="utf-8")
         assert (target / "icon.bc7").stat().st_size == 16384
-        assert "APP_PICS" in (target / "pictures.h").read_text(encoding="ascii")
+        pictures = (target / "pictures.h").read_text(encoding="ascii")
+        assert "#define APP_ICON_GLYPH " in pictures
+        picture_table = next(line for line in pictures.splitlines() if "APP_PICS[" in line)
+        assert " 256, 256, 0x62, 65536, PIC0}" in picture_table
+        assert picture_table.endswith("{0x0000000000000000ull, 256, 256, 0x62, 65536, PIC5}};")
 
         canvas = named(tree, "GameplayCanvas")
         grid = named(tree, "GRD_Content")
