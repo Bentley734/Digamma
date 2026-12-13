@@ -86,7 +86,10 @@ def main():
         grid = named(tree, "GRD_Content")
         assert kids(kid(grid, "Children"), "Item")[-1] is canvas
         assert attribute(kid(canvas, "DependencyLayoutParams"), "rowSpan") == 2
-        assert find(tree, lambda node: node[1] == "HashParameter" and text(node) == "PAGE_UP")
+        # Circle is a game button on the play page (keep_circle): no back to PAGE_UP, an L1 + R3 hint instead
+        assert not find(tree, lambda node: node[1] == "HashParameter" and text(node) == "PAGE_UP")
+        assert "ExitHintText" in visible(canvas, {ui.PAGE(): 1, ui.INT(2): 109, ui.INT(6): 0})
+        assert "ExitHintText" not in visible(canvas, {ui.PAGE(): 1, ui.INT(2): 109, ui.INT(6): 1})
 
         names = visible(canvas, {ui.PAGE(): 0, ui.INT(2): 109, ui.INT(6): 1})
         assert names == set()

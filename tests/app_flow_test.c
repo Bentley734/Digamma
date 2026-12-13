@@ -29,6 +29,8 @@ int phone_pad_state(uint16_t *held, uint16_t *pressed)
     edges = 0;
     return pad_available && shown;
 }
+static int requested_page = -1;
+void phone_page(int n) { requested_page = n; }
 void phone_int(int i, int32_t value) { values[i] = value; }
 void phone_text(int i, const char *value) { snprintf(texts[i], sizeof texts[i], "%s", value); }
 void phone_log(const char *format, ...) { (void)format; }
@@ -128,6 +130,16 @@ int main(int argc, char **argv)
     buttons = 0;
     advance(1);
     assert(!values[6]);
+
+    // Circle is a game button; L1 + R3 asks the host for the page that opened the game.
+    buttons = edges = PHONE_PAD_CIRCLE;
+    advance(1);
+    assert(requested_page < 0);
+    buttons = PHONE_PAD_L1 | PHONE_PAD_R3;
+    edges = PHONE_PAD_R3;
+    advance(1);
+    assert(requested_page >= 0 && requested_page != 1);
+    buttons = 0;
 
     app_event(PHONE_EV_PAGE(0));
     assert(values[1] == 1);

@@ -22,6 +22,15 @@ int main(void)
     assert(digamma_square_triangle(other | DIGAMMA_B | FB_DIGAMMA_TRIANGLE) ==
            (other | DIGAMMA_A | DIGAMMA_B));
 
+    assert(digamma_standard(FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == DIGAMMA_A);
+    assert(digamma_standard(DIGAMMA_A, DIGAMMA_GBA) == DIGAMMA_B);  // Cross
+    assert(digamma_standard(DIGAMMA_B | FB_DIGAMMA_TRIANGLE, DIGAMMA_NES) == 0);
+    assert(digamma_standard(FB_DIGAMMA_TRIANGLE | DIGAMMA_B, DIGAMMA_SNES) == (FB_DIGAMMA_TRIANGLE | FB_DIGAMMA_L3));
+    assert(digamma_standard(DIGAMMA_B | DIGAMMA_A | FB_DIGAMMA_CIRCLE, DIGAMMA_GENESIS) ==
+           (DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE));
+    assert(digamma_standard(other | FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == (other | DIGAMMA_A));
+    assert(digamma_square_triangle(FB_DIGAMMA_CIRCLE) == 0);
+
     struct digamma_l1_input l1 = {0};
     assert(!tick(&l1, 1.0, DIGAMMA_SELECT, DIGAMMA_SELECT));
     assert(!tick(&l1, 2.0, DIGAMMA_SELECT, 0));

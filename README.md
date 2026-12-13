@@ -6,7 +6,7 @@ Digamma runs Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo, an
 
 1. Close GTA VI. Run the release's `install-digamma.elf` with your PS5 ELF loader. For a manual install, build from source and use Cyberduck to copy `app.elf`, `app.json`, and `icon.bc7` from `build/ps5/` to `/data/fruitbasket/apps/digamma/`. Keep any ROMs, saves, and settings already there.
 2. Load official FruitBasket 0.2.5 or later and start GTA VI. Open Digamma, pick a system and a cartridge, then release the controller buttons once on the Play page.
-3. Hold **L1** for controls. While holding it, press **R1** to toggle game audio. Circle returns to the page that opened the game. Choose **Resume Game** on the start screen to continue the loaded cartridge.
+3. Hold **L1** for controls. While holding it, press **R1** to toggle game audio. Circle is a game button, so press **L1 + R3** to leave the game. Choose **Resume Game** on the start screen to continue the loaded cartridge.
 
 The app recognizes organized ROMs under `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/`, and `roms/Genesis/`, and also recognizes older flat libraries in `roms/`. Battery saves remain in `saves/`. Open **Settings** from the cartridge library to change the theme, scaling, video sampling, button mapping, or game audio. The emulators run at the cartridge rate and send pictures at up to 30 FPS.
 

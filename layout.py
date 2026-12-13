@@ -130,6 +130,9 @@ def gameplay_canvas():
             ui.LP(PHONE_WIDTH, 110, ha="HALIGN_CENTER", m=(0, 30, 0, 0)),
         ),
         controls_card(),
+        show_when(ui.panel("ExitHint", [line("ExitHintText", "Hold L1 for controls   L1 + R3 Exit", size=26, color=MUTED,
+                                             width=770, height=44, align="CENTER")],
+                           ui.LP(PHONE_WIDTH, 50, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 18))), ui.INT(6), 0),
     ])
     canvas = show_when(ui.panel("GameplayReady", layers, ui.FILL()), ui.INT(2), PLAY_STATE, "GREATER_EQUAL")
     return show_when(ui.panel("GameplayCanvas", [canvas], ui.FILL()), ui.PAGE(), PLAY_PAGE)
@@ -158,7 +161,7 @@ app = DigammaLayout(
     name="Digamma", slug="digamma", glyph="audio_play", icon=str(ROOT / "icon.webp"), version="0.3.4",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
     changes="New Digamma home and store icon",
-    parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0},
+    parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle={PLAY_PAGE},
 )
 
 # The cropped artwork: the gameplay still (slot zero, the live picture) and the home icon (its own, FruitBasket 0.2.5)

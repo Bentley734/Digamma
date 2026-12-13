@@ -68,6 +68,7 @@ static struct {
     unsigned capture_steps, scale;
     uint16_t edges;
     int armed, running, audio_requested, picture_shown, skin_shown, suppress_start;
+    int back;  /* the page L1 + R3 returns to (Circle is a game button here) */
     const char *audio_status;
     uint8_t pixels[DIGAMMA_FRAME_BYTES];
 } play = {.scale = 3};
@@ -240,24 +241,25 @@ static void show_mute_hint(void)
 
 static void show_controls(void)
 {
-    const char *face = phone.settings[BUTTONS] ? "Square A   Triangle B" : "Cross A   Square B";
+    const int alt = phone.settings[BUTTONS];
+    const char *face = alt ? "Square A   Triangle B" : "Circle A   Cross B";
     const char *extra = "";
     switch (play.system) {
     case DIGAMMA_GBA: extra = "~n~L2 / R2   L / R"; break;
     case DIGAMMA_SNES:
-        extra = phone.settings[BUTTONS] ? "~n~Cross / L3   X / Y" : "~n~Triangle / L3   X / Y";
+        extra = alt ? "~n~Cross / L3   X / Y" : "~n~Triangle X   Square Y";
         break;
     case DIGAMMA_GENESIS:
-        extra = phone.settings[BUTTONS] ? "~n~Cross C   L2 / R2 / L3 X / Y / Z" :
-                                          "~n~Triangle C   L2 / R2 / L3 X / Y / Z";
+        if (!alt) face = "Square A   Cross B   Circle C";
+        extra = alt ? "~n~Cross C   L2 / R2 / L3 X / Y / Z" : "~n~L2 / R2 / L3   X / Y / Z";
         break;
     default: break;
     }
     char text[128];
     snprintf(text, sizeof text, "D-pad   Move~n~%s%s", face, extra);
     phone_text(3, text);
-    const char *back = play.system == DIGAMMA_SNES ? "L2 / R2   L / R~n~R1 Start   Circle Back" :
-                       "R1 Start   Circle Back";
+    const char *back = play.system == DIGAMMA_SNES ? "L2 / R2   L / R~n~R1 Start   L1 + R3 Exit" :
+                       "R1 Start   L1 + R3 Exit";
     snprintf(text, sizeof text, "Tap L1   %s~n~%s",
              play.system == DIGAMMA_GENESIS ? "Mode" : "Select", back);
     phone_text(4, text);
@@ -325,6 +327,7 @@ static void enter_page(int next)
         show_settings();
     } else if (next == PLAY) {
         const char *key = previous == HOME || previous == PLAY ? phone.loaded : phone.shelves[phone.section].selected;
+        if (previous != PLAY) play.back = previous;
         reset_controls();
         play.scale = 3;
         play.picture_shown = play.skin_shown = 0;
@@ -347,10 +350,8 @@ static void enter_page(int next)
     }
 }
 
-static int pad_ready(uint16_t *held, uint16_t *edges)
+static int pad_ready(int fresh, uint16_t buttons, uint16_t newly_pressed, uint16_t *held, uint16_t *edges)
 {
-    uint16_t buttons = 0, newly_pressed = 0;
-    int fresh = phone_pad_state(&buttons, &newly_pressed);
     *held = fresh ? digamma_from_phone_pad(buttons) : 0;
     *edges = fresh ? digamma_from_phone_pad(newly_pressed) : 0;
     return fresh && (play.running || buttons == 0);
@@ -375,6 +376,9 @@ static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
     if (phone.settings[BUTTONS]) {
         *held = digamma_square_triangle(*held);
         *edges = digamma_square_triangle(*edges);
+    } else {
+        *held = digamma_standard(*held, play.system);
+        *edges = digamma_standard(*edges, play.system);
     }
 }
 
@@ -431,7 +435,15 @@ static void present_frame(double now)
 void app_tick(double now)
 {
     if (!play.running) select_output();
-    if (phone.page != PLAY || !play.armed) return;
+    if (phone.page != PLAY) return;
+    /* Circle stays with the game (keep_circle), so L1 + R3 leaves, even when a cartridge didn't load. */
+    uint16_t pad = 0, pad_pressed = 0;
+    const int fresh = phone_pad_state(&pad, &pad_pressed);
+    if (fresh && (pad & PHONE_PAD_L1) && (pad_pressed & PHONE_PAD_R3)) {
+        phone_page(play.back);
+        return;
+    }
+    if (!play.armed) return;
     if (!phone_live_picture_supported() || !(phone_host_caps() & PH_CAP_PAD)) {
         suspend_play();
         set_notice("Update to official FruitBasket 0.2.5 or later");
@@ -442,7 +454,7 @@ void app_tick(double now)
         return;
     }
     uint16_t buttons, edges;
-    int ready = pad_ready(&buttons, &edges);
+    int ready = pad_ready(fresh, pad, pad_pressed, &buttons, &edges);
     if (!play.running) {
         if (!ready) {
             set_notice("Release the controller buttons to play");

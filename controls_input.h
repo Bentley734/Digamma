@@ -18,11 +18,35 @@ struct digamma_l1_input {
     double pressed_at;
 };
 
-/* The host sends Cross as A, Square as B, and Triangle in its own bit.
- * Rotate those three inputs so SNES X and Genesis C stay reachable on Cross. */
+/* The host sends Cross as A, Square as B, and Triangle and Circle in their own bits.
+ * The cores read A, B, Triangle (SNES X, Genesis C) and L3 (SNES Y, Genesis Z). */
+
+/* Standard: the buttons sit where they are on the original pads. Circle A and
+ * Cross B; SNES adds Triangle X and Square Y; Genesis is Square A, Cross B, Circle C. */
+static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system system)
+{
+    const uint16_t cross = buttons & DIGAMMA_A, square = buttons & DIGAMMA_B;
+    const uint16_t triangle = buttons & FB_DIGAMMA_TRIANGLE, circle = buttons & FB_DIGAMMA_CIRCLE;
+    uint16_t mapped = buttons & ~(DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE | FB_DIGAMMA_CIRCLE);
+    if (system == DIGAMMA_GENESIS) {
+        if (square) mapped |= DIGAMMA_A;
+        if (cross) mapped |= DIGAMMA_B;
+        if (circle) mapped |= FB_DIGAMMA_TRIANGLE;
+        return mapped;
+    }
+    if (circle) mapped |= DIGAMMA_A;
+    if (cross) mapped |= DIGAMMA_B;
+    if (system == DIGAMMA_SNES) {
+        if (triangle) mapped |= FB_DIGAMMA_TRIANGLE;
+        if (square) mapped |= FB_DIGAMMA_L3;
+    }
+    return mapped;
+}
+
+/* Square/Triangle: Square A, Triangle B, and Cross for SNES X and Genesis C. Circle is unused. */
 static inline uint16_t digamma_square_triangle(uint16_t buttons)
 {
-    uint16_t mapped = buttons & ~(DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE);
+    uint16_t mapped = buttons & ~(DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE | FB_DIGAMMA_CIRCLE);
     if (buttons & DIGAMMA_B) mapped |= DIGAMMA_A;
     if (buttons & FB_DIGAMMA_TRIANGLE) mapped |= DIGAMMA_B;
     if (buttons & DIGAMMA_A) mapped |= FB_DIGAMMA_TRIANGLE;
