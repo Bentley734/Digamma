@@ -25,6 +25,10 @@ APP_SOURCES = (
 )
 
 
+KWRAP_FNS = ("kernel_copyin", "kernel_copyout", "kernel_proc_copyin", "kernel_proc_copyout", "kernel_getlong",
+             "kernel_get_proc", "kernel_get_vmem_protection", "kernel_set_vmem_protection")   # FruitBasket sdk/kwrap.mk
+
+
 def build():
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("sdk", "llvm", "fruitbasket"):
@@ -66,10 +70,13 @@ def build():
         "-I", ROOT, "-I", output, "-I", runtime,
     )
     app_flags = (
-        "-DPHONE_LIVE_PAGE=1", "-DPHONE_LIVE_PAD=1",
+        "-DPHONE_LIVE_PAGE=1", "-DPHONE_LIVE_PAD=1", "-DPHONE_LIVE_OPTIONS=1",
         "-DDIGAMMA_HAVE_GBA", "-DDIGAMMA_HAVE_NES", "-DDIGAMMA_HAVE_SNES", "-DDIGAMMA_HAVE_GENESIS",
     )
-    sources = [(source, ()) for source in (*APP_SOURCES, runtime / "client.c")]
+    # FruitBasket 0.2.9+: client.c calls kwrap_enable (one lock around the kernel read/write calls, sdk/kwrap.mk)
+    kwrap = runtime / "kwrap.c"
+    sources = [(source, ()) for source in (*APP_SOURCES, runtime / "client.c", *((kwrap,) if kwrap.exists() else ()))]
+    wraps = tuple(f"--wrap={name}" for name in KWRAP_FNS) if kwrap.exists() else ()
     for core in (gba, nes, snes, genesis):
         sources.extend(core.sources())
 
@@ -82,18 +89,18 @@ def build():
     with ThreadPoolExecutor(max_workers=min(10, os.cpu_count() or 1)) as workers:
         objects = tuple(workers.map(compile_source, enumerate(sources)))
 
-    def link(destination, objects, libraries):
+    def link(destination, objects, libraries, wraps=()):
         response = destination.with_suffix(".rsp")
         # Keep the many object paths inside a response file for Windows.
         response.write_text("".join(f'"{item.as_posix()}"\n' for item in objects), encoding="utf-8")
         run(linker, "-m", "elf_x86_64", "-pie", "-T", linker_script, "--eh-frame-hdr",
             "-z", "max-page-size=0x4000", "-mllvm", "-emulated-tls", "--build-id=sha1",
-            "--hash-style=gnu", "-o", destination, f"@{response}", imports / "crt1.o",
+            "--hash-style=gnu", *wraps, "-o", destination, f"@{response}", imports / "crt1.o",
             "-L", imports, *libraries, "-lc", "-lSceLibcInternal", "-lSceNet")
 
     executable = output / "app.elf"
     link(executable, objects, ("-lSceAudioOut", "-lSceSystemService", "-lSceUserService",
-                               "-lkernel_web", "-lpthread"))
+                               "-lkernel_web", "-lpthread"), wraps)
     artifact = executable.read_bytes()
     manifest_path = output / "app.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

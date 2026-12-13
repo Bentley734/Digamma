@@ -19,7 +19,7 @@ static inline uint16_t digamma_from_phone_pad(uint16_t pad)
                      ((!!(pad & 0x4000u)) << 4) |
                      ((!!(pad & 0x8000u)) << 5) |
                      ((!!(pad & 0x0400u)) << 6) |
-                     ((!!(pad & 0x0800u)) << 7) |
+                     ((!!(pad & 0x0808u)) << 7) |   /* Start: R1, or Options (FruitBasket 0.2.9 lets it through) */
                      (pad & 0x1000u ? FB_DIGAMMA_TRIANGLE : 0) |
                      (pad & 0x0100u ? FB_DIGAMMA_L2 : 0) |
                      (pad & 0x0200u ? FB_DIGAMMA_R2 : 0) |
