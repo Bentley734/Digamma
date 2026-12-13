@@ -236,33 +236,35 @@ static void change_preference(enum preference setting)
 
 static void show_mute_hint(void)
 {
-    phone_text(2, phone.settings[MUTE] ? "L1 + R1   Unmute audio" : "L1 + R1   Mute audio");
+    phone_text(2, phone.settings[MUTE] ? "L1 + R1 Unmute audio" : "L1 + R1 Mute audio");
 }
 
 static void show_controls(void)
 {
+    /* One short line per row (layout.py CONTROL_SLOTS); rows left over stay blank. */
     const int alt = phone.settings[BUTTONS];
-    const char *face = alt ? "Square A   Triangle B" : "Circle A   Cross B";
-    const char *extra = "";
+    const char *rows[4] = {"D-pad Move     R1 Start", NULL, NULL, NULL};
+    int n = 1;
     switch (play.system) {
-    case DIGAMMA_GBA: extra = "~n~L2 / R2   L / R"; break;
     case DIGAMMA_SNES:
-        extra = alt ? "~n~Cross / L3   X / Y" : "~n~Triangle X   Square Y";
+        rows[n++] = alt ? "Square A     Triangle B" : "Circle A     Cross B";
+        rows[n++] = alt ? "Cross X     L3 Y     L2 L     R2 R" : "Triangle X     Square Y     L2 L     R2 R";
         break;
     case DIGAMMA_GENESIS:
-        if (!alt) face = "Square A   Cross B   Circle C";
-        extra = alt ? "~n~Cross C   L2 / R2 / L3 X / Y / Z" : "~n~L2 / R2 / L3   X / Y / Z";
+        rows[n++] = alt ? "Square A     Triangle B     Cross C" : "Square A     Cross B     Circle C";
+        rows[n++] = "L2 X     R2 Y     L3 Z";
         break;
-    default: break;
+    case DIGAMMA_GBA:
+        rows[n++] = alt ? "Square A     Triangle B" : "Circle A     Cross B";
+        rows[n++] = "L2 L     R2 R";
+        break;
+    default:
+        rows[n++] = alt ? "Square A     Triangle B" : "Circle A     Cross B";
+        break;
     }
-    char text[128];
-    snprintf(text, sizeof text, "D-pad   Move~n~%s%s", face, extra);
-    phone_text(3, text);
-    const char *back = play.system == DIGAMMA_SNES ? "L2 / R2   L / R~n~R1 Start   L1 + R3 Exit" :
-                       "R1 Start   L1 + R3 Exit";
-    snprintf(text, sizeof text, "Tap L1   %s~n~%s",
-             play.system == DIGAMMA_GENESIS ? "Mode" : "Select", back);
-    phone_text(4, text);
+    rows[n++] = play.system == DIGAMMA_GENESIS ? "Tap L1 Mode     L1 + R3 Exit" : "Tap L1 Select     L1 + R3 Exit";
+    static const int slots[4] = {3, 4, 8, 9};
+    for (int i = 0; i < 4; ++i) phone_text(slots[i], rows[i] ? rows[i] : " ");
     show_mute_hint();
 }
 

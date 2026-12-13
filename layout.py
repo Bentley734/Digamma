@@ -38,6 +38,7 @@ PLAY_STATE = 72
 PLAY_SKIN_STRIDE = 36
 PLAY_FIT_STRIDE = 72
 INTEGER_SCALES = (2, 3, 4)
+CONTROL_SLOTS = (3, 4, 8, 9)   # the controls overlay's rows (app.c show_controls)
 
 
 def show_when(widget, path, value, op=None):
@@ -97,13 +98,14 @@ def gameplay_image(name, texture, width, top, states):
 def controls_card():
     information = ui.stack("ControlLabels", [
         line("CartridgeTitle", size=37, slot=0, width=720, height=60, align="CENTER"),
-        line("ControlRow1", size=29, slot=3, width=710, height=76, align="CENTER", wrap=True, rich=True),
-        line("ControlRow2", size=29, slot=4, width=710, height=76, align="CENTER", wrap=True, rich=True),
-        line("AudioShortcut", size=28, slot=2, width=710, height=54, align="CENTER", color=ACCENT),
-    ], ui.LP(ha="HALIGN_CENTER", m=(0, 15, 0, 0)), padding=0)
+        # One plain line per row (app.c show_controls): wrapped rich text came out a few letters wide in the game
+        *[line(f"ControlRow{i + 1}", size=30, slot=slot, width=740, height=48, align="CENTER")
+          for i, slot in enumerate(CONTROL_SLOTS)],
+        line("AudioShortcut", size=29, slot=2, width=740, height=52, align="CENTER", color=ACCENT),
+    ], ui.LP(ha="HALIGN_CENTER", m=(0, 16, 0, 0)), padding=0)
     hint = ui.panel(
         "ControllerOverlay", [ui.rect("HintBackdrop", BLACK, radius=20, alpha=94), information],
-        ui.LP(798, 290, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
+        ui.LP(798, 60 + 48 * len(CONTROL_SLOTS) + 52 + 40, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
     )
     return show_when(hint, ui.INT(6), 1)
 
