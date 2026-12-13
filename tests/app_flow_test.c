@@ -79,7 +79,7 @@ int main(int argc, char **argv)
 
     capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE;
     advance(2);
-    assert(strstr(texts[5], "FruitBasket 0.2.4") && !pictures && !audio_enabled);
+    assert(strstr(texts[5], "FruitBasket 0.2.5") && !pictures && !audio_enabled);
 #ifdef PH_CAP_AUDIO
     capabilities |= PH_CAP_AUDIO;
     advance(1);
