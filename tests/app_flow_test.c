@@ -10,7 +10,7 @@
 
 static const char *directory;
 static double now;
-static int shown, pad_available, audio_enabled, output, pictures, pcm_batches;
+static int shown, pad_available, audio_enabled, output, speakers, pictures, pcm_batches;
 static uint32_t capabilities;
 static uint16_t buttons, edges;
 static int32_t values[PHONE_INTS];
@@ -46,10 +46,11 @@ int phone_picture(int i, const void *bc7, uint32_t size)
 }
 int digamma_audio_active(int active) { audio_enabled = active; return 0; }
 void digamma_audio_tick(double time) { assert(time == now); }
-int digamma_audio_set_output(enum digamma_output route)
+int digamma_audio_set_output(enum digamma_output route, enum digamma_speakers where)
 {
     assert(!audio_enabled);
     output = route;
+    speakers = where;
     return 0;
 }
 const char *digamma_audio_status(void) { return "Test output"; }
@@ -85,10 +86,10 @@ int main(int argc, char **argv)
 #ifdef PH_CAP_AUDIO
     capabilities |= PH_CAP_AUDIO;
     advance(1);
-    assert(output == OUTPUT_PHONE);
+    assert(output == OUTPUT_PHONE && speakers == SPEAKERS_BOTH);  // Both by default
     capabilities &= ~PH_CAP_AUDIO;
     advance(1);
-    assert(output == OUTPUT_PS5);
+    assert(output == OUTPUT_PS5 && speakers == SPEAKERS_TV);
 #endif
     capabilities |= PH_CAP_PAD;
     shown = pad_available = 1;
@@ -144,12 +145,12 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(0));
     assert(values[1] == 1);
     app_event(PHONE_EV_PAGE(8));
-    assert(strstr(texts[0], "Pocket Black") && strstr(texts[1], "Integer") && !strcmp(texts[4], "Sound · Off"));
+    assert(strstr(texts[0], "Pocket Black") && strstr(texts[1], "Integer") && !strcmp(texts[4], "Sound · None"));
     assert(!strcmp(texts[6], "Fast forward · 200%"));
     app_event(EV_DIGAMMA_THEME);
-    assert(strstr(texts[0], "Atomic Purple") && strstr(texts[4], "Off"));
-    app_event(EV_DIGAMMA_AUDIO);  // no Phone on this host: Off -> PS5
-    assert(!strcmp(texts[4], "Sound · PS5") && output == OUTPUT_PS5);
+    assert(strstr(texts[0], "Atomic Purple") && strstr(texts[4], "None"));
+    app_event(EV_DIGAMMA_AUDIO);  // no app sound on this host: None -> TV, played by Digamma itself
+    assert(!strcmp(texts[4], "Sound · TV") && output == OUTPUT_PS5);
     app_event(EV_DIGAMMA_SPEED);
     assert(!strcmp(texts[6], "Fast forward · 300%"));
     assert(strstr(texts[7], "Hold"));
@@ -185,17 +186,25 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(0));
     assert(!audio_enabled);
     app_event(PHONE_EV_PAGE(8));
-    app_event(EV_DIGAMMA_AUDIO);  // PS5 -> Off
-    assert(strstr(texts[4], "Off"));
+    app_event(EV_DIGAMMA_AUDIO);  // TV -> None (no Controller on this host)
+    assert(!strcmp(texts[4], "Sound · None"));
 #ifdef PH_CAP_AUDIO
     capabilities |= PH_CAP_AUDIO;
     advance(1);
-    assert(strstr(texts[4], "Off"));  // Keep an explicit choice.
-    app_event(EV_DIGAMMA_AUDIO);  // Off -> Phone
-    assert(!strcmp(texts[4], "Sound · Phone") && output == OUTPUT_PHONE);
+    assert(strstr(texts[4], "None"));  // Keep an explicit choice.
+    app_event(EV_DIGAMMA_AUDIO);
+    assert(!strcmp(texts[4], "Sound · TV") && output == OUTPUT_PHONE && speakers == SPEAKERS_TV);
+    app_event(EV_DIGAMMA_AUDIO);
+    assert(!strcmp(texts[4], "Sound · Controller") && speakers == SPEAKERS_CONTROLLER);
+    app_event(EV_DIGAMMA_AUDIO);
+    assert(!strcmp(texts[4], "Sound · Both") && speakers == SPEAKERS_BOTH);
+    app_event(EV_DIGAMMA_AUDIO);
+    assert(!strcmp(texts[4], "Sound · None"));
+    app_event(EV_DIGAMMA_AUDIO);
+    app_event(EV_DIGAMMA_AUDIO);
     capabilities &= ~PH_CAP_AUDIO;
     advance(1);
-    assert(strstr(texts[4], "PS5") && output == OUTPUT_PS5);
+    assert(!strcmp(texts[4], "Sound · TV") && output == OUTPUT_PS5 && speakers == SPEAKERS_TV);
 #endif
     puts("Stock Digamma app flow passed controller, playback, mute, sound and fast forward settings, and clean L1 hints.");
 }

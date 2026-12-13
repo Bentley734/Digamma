@@ -18,7 +18,7 @@
 
 enum { HOME, PLAY, FIRST_LIBRARY, SETTINGS = FIRST_LIBRARY + DIGAMMA_SECTION_COUNT, PAGE_COUNT, ROWS = 5 };
 enum { HELP_SLOT = 6 };
-enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, SPEED, FAST_KEY, PREF_COUNT };
+enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, SPEAKERS, SPEED, FAST_KEY, PREF_COUNT };
 static const struct {
     int action;
     const char *file;
@@ -28,8 +28,8 @@ static const struct {
     [SCALE] = {EV_DIGAMMA_SCALING, "scale", 2},
     [VIDEO] = {EV_DIGAMMA_OUTPUT, "output", 2},
     [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 3},  /* 0 Standard, 1 Square/Triangle, 2 X/O swapped */
-    [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},           /* the Sound row: Phone, PS5 or Off */
-    [AUDIO_ROUTE] = {-1, "audio-output", 3},           /* 0 PS5, 2 Phone (1 was FruityMusic: Phone now) */
+    [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},           /* the Sound row: TV, Controller, Both or None */
+    [SPEAKERS] = {-1, "sound", 3},                     /* 0 TV, 1 Controller, 2 Both */
     [SPEED] = {EV_DIGAMMA_SPEED, "fast-forward", 4},
     [FAST_KEY] = {EV_DIGAMMA_FAST_KEY, "fast-forward-key", 2},  /* 0 hold L3, 1 L3 turns it on / off */
 };
@@ -45,6 +45,7 @@ static const char *const setting_labels[PREF_COUNT][4] = {
     [SCALE] = {"Scale · Integer", "Scale · Fit"},
     [VIDEO] = {"Video · 30 FPS", "Video · Native"},
     [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle", "Buttons · X/O swapped"},
+    [SPEAKERS] = {"Sound · TV", "Sound · Controller", "Sound · Both"},
     [SPEED] = {"Fast forward · 150%", "Fast forward · 200%", "Fast forward · 300%", "Fast forward · 400%"},
     [FAST_KEY] = {"L3 · Hold to fast forward", "L3 · Toggle fast forward"},
 };
@@ -61,6 +62,7 @@ static struct {
     char loaded[DIGAMMA_ROM_KEY_MAX + 1], notice[160];
     unsigned settings[PREF_COUNT];
     enum digamma_output output;
+    enum digamma_speakers speakers;
     int page;
 } phone;
 
@@ -161,7 +163,7 @@ static void show_settings(void)
 {
     for (int i = 0; i <= BUTTONS; ++i)
         phone_text(i, setting_labels[i][phone.settings[i]]);
-    phone_text(4, phone.settings[MUTE] ? "Sound · Off" : phone.output == OUTPUT_PHONE ? "Sound · Phone" : "Sound · PS5");
+    phone_text(4, phone.settings[MUTE] ? "Sound · None" : setting_labels[SPEAKERS][phone.speakers - 1]);
     phone_text(6, setting_labels[SPEED][phone.settings[SPEED]]);
     phone_text(7, setting_labels[FAST_KEY][phone.settings[FAST_KEY]]);
 }
@@ -215,11 +217,13 @@ static int phone_audio_available(void)
 /* Registration completes after app_init. Keep the saved choice across hosts. */
 static void select_output(void)
 {
-    enum digamma_output output = phone.settings[AUDIO_ROUTE];
-    if (output == OUTPUT_PHONE && !phone_audio_available()) output = OUTPUT_PS5;
-    if (phone.output == output) return;
+    /* Older FruitBasket can't play app sound: Digamma plays to the TV itself. */
+    enum digamma_output output = phone_audio_available() ? OUTPUT_PHONE : OUTPUT_PS5;
+    enum digamma_speakers speakers = output == OUTPUT_PHONE ? phone.settings[SPEAKERS] + 1 : SPEAKERS_TV;
+    if (phone.output == output && phone.speakers == speakers) return;
     phone.output = output;
-    if (digamma_audio_set_output(output))
+    phone.speakers = speakers;
+    if (digamma_audio_set_output(output, speakers))
         set_notice("Could not change the sound output");
     if (phone.page == SETTINGS) show_settings();
 }
@@ -234,19 +238,19 @@ static void save_preference(enum preference setting)
         set_notice("");
 }
 
-/* The Sound row: Phone (when FruitBasket has it), PS5, Off, then around again. */
+/* The Sound row: TV, Controller, Both, None, then around again (TV and None on older FruitBasket). */
 static void next_sound(void)
 {
     if (phone.settings[MUTE]) {
         phone.settings[MUTE] = 0;
-        phone.settings[AUDIO_ROUTE] = phone_audio_available() ? OUTPUT_PHONE : OUTPUT_PS5;
-    } else if (phone.output == OUTPUT_PHONE) {
-        phone.settings[AUDIO_ROUTE] = OUTPUT_PS5;
+        phone.settings[SPEAKERS] = 0;
+    } else if (phone.output == OUTPUT_PHONE && phone.settings[SPEAKERS] < 2) {
+        ++phone.settings[SPEAKERS];
     } else {
         phone.settings[MUTE] = 1;
     }
     save_preference(MUTE);
-    save_preference(AUDIO_ROUTE);
+    save_preference(SPEAKERS);
     select_output();
 }
 
@@ -593,7 +597,7 @@ void app_init(void)
     mkdir_if_needed(phone.rom_dir);
     mkdir_if_needed(phone.save_dir);
     if (phone.rom_dir[0]) digamma_rom_create_folders(phone.rom_dir);
-    phone.settings[AUDIO_ROUTE] = OUTPUT_PHONE;
+    phone.settings[SPEAKERS] = 2;  /* Both */
     phone.settings[SPEED] = 1;  /* 200% */
     for (size_t i = 0; i < PREF_COUNT; ++i) {
         char path[DIGAMMA_PATH_CAP];
@@ -602,7 +606,6 @@ void app_init(void)
             !digamma_read_save(path, &value, 1) && value >= '0' &&
             (unsigned)(value - '0') < preferences[i].choices) phone.settings[i] = value - '0';
     }
-    if (phone.settings[AUDIO_ROUTE] != OUTPUT_PS5) phone.settings[AUDIO_ROUTE] = OUTPUT_PHONE;
     atexit(shutdown_app);
     scan_roms();
     select_output();

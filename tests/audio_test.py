@@ -21,9 +21,10 @@ PRELUDE = r"""
 #define PHONE_AUDIO_PAD 2
 #define PHONE_AUDIO_APP_SHOWN 0
 static int phone_writes, phone_closed, phone_ready;
+static unsigned phone_flags;
 static int phone_audio_open(unsigned flags)
 {
-    assert(flags == (PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN));
+    phone_flags = flags;
     return phone_ready ? 42 : -1;
 }
 static int phone_audio_close(int handle)
@@ -252,9 +253,10 @@ static void feed_mono(int16_t value)
 int main(void)
 {
     check_interpolation();
-    assert(!digamma_audio_set_output(OUTPUT_PHONE));
+    assert(!digamma_audio_set_output(OUTPUT_PHONE, SPEAKERS_BOTH));
     assert(!digamma_audio_active(1));
     digamma_audio_tick(1.0);  // Service not ready yet.
+    assert(phone_flags == (PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN));
     assert(!phone_writes && !audio.running);
     feed_mono(100);
     int16_t stereo[4096];
@@ -286,7 +288,7 @@ int main(void)
     }
     assert(frames == 32768 && audio.stats.output_frames == 93 * grain);
     assert(!digamma_audio_active(0) && phone_closed == 2);
-    assert(!digamma_audio_set_output(OUTPUT_PS5));
+    assert(!digamma_audio_set_output(OUTPUT_PS5, SPEAKERS_TV));
 
     receiver(1);   // The peer sees the lease, but cannot yet play audio.
     assert(digamma_audio_active(1) == 0);
@@ -349,11 +351,12 @@ int main(void)
 
     assert(digamma_audio_active(0) == 0);
     wait_count(&native_closed, 4);
-    assert(digamma_audio_set_output(OUTPUT_PS5) == 0);
-    assert(!digamma_audio_set_output(OUTPUT_PHONE));
+    assert(digamma_audio_set_output(OUTPUT_PS5, SPEAKERS_TV) == 0);
+    assert(!digamma_audio_set_output(OUTPUT_PHONE, SPEAKERS_CONTROLLER));
     assert(!digamma_audio_active(1));
     phone_ready = 1;
     digamma_audio_tick(4.0);
+    assert(phone_flags == (PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN));  // Controller only
     digamma_audio_shutdown();
     assert(phone_closed == 3);
     assert(digamma_audio_active(1) == -1);

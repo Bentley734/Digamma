@@ -10,17 +10,13 @@ Digamma runs Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo, an
 
 The app recognizes organized ROMs under `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/`, and `roms/Genesis/`, and also recognizes older flat libraries in `roms/`. Battery saves remain in `saves/`. Open **Settings** from the cartridge library to change the theme, scaling, video sampling, button mapping, or game audio. The emulators run at the cartridge rate and send pictures at up to 30 FPS.
 
-## Phone audio
+## Sound
 
-On [FruitBasket 0.2.8](https://github.com/hadobedo/FruitBasket) or later, **Settings → Sound · Phone** plays game audio through the TV and DualSense speaker. Set the TV and controller volume and the controller delay in **FruitBasket → Credits & Settings → App audio**.
+**Settings → Sound** picks where game audio plays: **TV**, **Controller** (the DualSense speaker), **Both** or **None**. It starts on **Both**. Set the TV and controller volume and the controller delay in **FruitBasket → Credits & Settings → App audio**.
 
-The Sound row goes Phone, PS5, Off. Digamma keeps your choice. If you haven't picked one, it uses **Phone** when available and **PS5** otherwise.
+Controller and Both need [FruitBasket 0.2.8](https://github.com/hadobedo/FruitBasket) or later. On older versions the choices are TV and None, and Digamma plays to the TV itself: it tries the PS5's background music output, then the main output. If the Plexify rewrite accepts the local audio handoff, Plexify can play the emulator audio while it holds your place in the music.
 
-## PS5 audio mode
-
-**Sound · PS5** tries the PS5's background music output and uses the main port if the background port rejects playback. If the Plexify rewrite accepts the local audio handoff and reports that it can play audio, Plexify can play the emulator audio while it holds your place in the music. Muting Digamma or putting the phone away releases playback.
-
-On the tested PS5, AudioOut accepted nonzero PCM with zero output errors while GTA VI was running, but the direct routes were silent. `/data/fruitbasket/apps/digamma/digamma.log` records the selected route, AudioOut return codes, PCM frame counts, and peak sample level.
+`/data/fruitbasket/apps/digamma/digamma.log` records the selected output, AudioOut return codes, PCM frame counts, and peak sample level.
 
 ## Source
 

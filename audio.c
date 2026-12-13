@@ -63,6 +63,7 @@ static struct {
     int active, running, stopping;
     enum digamma_output output;
     int phone_handle;
+    enum digamma_speakers speakers;
     double phone_next;
     uint64_t session;
     size_t read, count;
@@ -254,7 +255,7 @@ void digamma_audio_tick(double now)
 #ifdef PHONE_AUDIO_TV
     if (audio.output != OUTPUT_PHONE || !audio.active || now < audio.phone_next) return;
     if (audio.phone_handle <= 0) {
-        audio.phone_handle = phone_audio_open(PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN);
+        audio.phone_handle = phone_audio_open((audio.speakers ? audio.speakers : SPEAKERS_BOTH) | PHONE_AUDIO_APP_SHOWN);
         if (audio.phone_handle <= 0) {
             audio.status = phone_unavailable;
             audio.phone_next = now + 1;
@@ -438,7 +439,7 @@ static void new_session(int enable)
     pthread_cond_signal(&audio.update);
 }
 
-int digamma_audio_set_output(enum digamma_output output)
+int digamma_audio_set_output(enum digamma_output output, enum digamma_speakers speakers)
 {
     pthread_mutex_lock(&audio.lock);
     if (audio.active || audio.stopping) {
@@ -446,6 +447,7 @@ int digamma_audio_set_output(enum digamma_output output)
         return -1;
     }
     audio.output = output;
+    audio.speakers = speakers;
     pthread_mutex_unlock(&audio.lock);
     return 0;
 }
