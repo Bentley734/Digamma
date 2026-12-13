@@ -48,8 +48,8 @@ def build():
 
     version = re.search(r'^#define FB_VERSION\s+"(\d+)\.(\d+)\.(\d+)"',
                         (runtime / "proto.h").read_text(encoding="utf-8"), flags=re.M)
-    if not version or tuple(map(int, version.groups())) < (0, 2, 4):
-        parser.error("Use official FruitBasket 0.2.4 or newer")
+    if not version or tuple(map(int, version.groups())) < (0, 2, 5):
+        parser.error("Use official FruitBasket 0.2.5 or newer")
 
     output = ROOT / "build/ps5"
     output.mkdir(parents=True, exist_ok=True)

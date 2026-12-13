@@ -30,7 +30,6 @@ MUTED = "COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM"
 SURFACE = "COLOR_GRAY_XDARK"
 ACCENT = "COLOR_VALUE_POSITIVE"
 BLACK = "COLOR_PURE_BLACK"
-DISPLAY_TEXTURE = "audio_mix_haitian"
 
 THEME_STRIDE = 2
 VIDEO_STRIDE = 6
@@ -156,19 +155,19 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.3.3",
-    header_color=INK, description="Handheld and console cartridges on the iFruit phone. Requires FruitBasket 0.2.4 or later.",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=str(ROOT / "icon.webp"), version="0.3.3",
+    header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
     changes="Optional live audio source for FruityMusic",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0},
 )
 
-# Slot zero is both the installed glyph and the stock host's live gameplay image.
+# The cropped artwork: the gameplay still (slot zero, the live picture) and the home icon (its own, FruitBasket 0.2.5)
 with Image.open(ROOT / "icon.webp") as source:
     icon = source.convert("RGBA")
 visible = icon.getchannel("A").point(lambda value: 255 if value >= 128 else 0).getbbox()
 icon = icon.crop(visible)
 app.icon_src = icon
-app.icon_texture = display = app.picture(icon, 256, 0.5, tex=DISPLAY_TEXTURE, slot="display")
+display = app.picture(icon, 256, 0.5, slot="display")
 skins = [
     [app.picture(artwork, 128, tex=texture) for texture, artwork in zip(textures, skin_pieces(theme))]
     for theme, textures in SKIN_TEXTURES.items()

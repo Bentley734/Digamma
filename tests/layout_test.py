@@ -73,7 +73,7 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
         assert manifest["slug"] == "digamma" and manifest["version"] == "0.3.3"
-        assert manifest["fruitbasket"] == "0.2.4" and manifest["depends"] == []
+        assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         assert "PIC_DISPLAY 0" in (target / "app_gen.h").read_text(encoding="utf-8")
         assert (target / "icon.bc7").stat().st_size == 16384
         assert "APP_PICS" in (target / "pictures.h").read_text(encoding="ascii")
