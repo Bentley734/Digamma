@@ -38,7 +38,7 @@ PLAY_STATE = 72
 PLAY_SKIN_STRIDE = 36
 PLAY_FIT_STRIDE = 72
 INTEGER_SCALES = (2, 3, 4)
-CONTROL_SLOTS = (3, 4, 8, 9)   # the controls overlay's rows (app.c show_controls)
+CONTROL_SLOTS = (3, 4, 8, 9, 7)   # the controls overlay's rows (app.c show_controls)
 
 
 def show_when(widget, path, value, op=None):
@@ -239,8 +239,8 @@ def settings_page():
         setting("DIGAMMA_SCALING", "Scale", 1),
         setting("DIGAMMA_OUTPUT", "Video", 2),
         setting("DIGAMMA_BUTTONS", "Buttons", 3),
-        setting("DIGAMMA_AUDIO", "Game audio", 4),
-        setting("DIGAMMA_AUDIO_ROUTE", "Output", 6),
+        setting("DIGAMMA_AUDIO", "Sound", 4),
+        setting("DIGAMMA_SPEED", "Fast forward", 6),
     ], ui.LP(), padding=14)
 
 

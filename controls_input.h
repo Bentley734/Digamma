@@ -22,7 +22,8 @@ struct digamma_l1_input {
  * The cores read A, B, Triangle (SNES X, Genesis C) and L3 (SNES Y, Genesis Z). */
 
 /* Standard: the buttons sit where they are on the original pads. Circle A and
- * Cross B; SNES adds Triangle X and Square Y; Genesis is Square A, Cross B, Circle C. */
+ * Cross B; SNES adds Triangle X and Square Y; Genesis is Square A, Cross B, Circle C,
+ * Triangle Z. The L3 bit arrives clear (L3 is fast forward) and stands for SNES Y / Genesis Z here. */
 static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system system)
 {
     const uint16_t cross = buttons & DIGAMMA_A, square = buttons & DIGAMMA_B;
@@ -32,6 +33,7 @@ static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system sy
         if (square) mapped |= DIGAMMA_A;
         if (cross) mapped |= DIGAMMA_B;
         if (circle) mapped |= FB_DIGAMMA_TRIANGLE;
+        if (triangle) mapped |= FB_DIGAMMA_L3;
         return mapped;
     }
     if (circle) mapped |= DIGAMMA_A;
@@ -43,13 +45,14 @@ static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system sy
     return mapped;
 }
 
-/* Square/Triangle: Square A, Triangle B, and Cross for SNES X and Genesis C. Circle is unused. */
+/* Square/Triangle: Square A, Triangle B, Cross for SNES X and Genesis C, Circle for SNES Y and Genesis Z. */
 static inline uint16_t digamma_square_triangle(uint16_t buttons)
 {
     uint16_t mapped = buttons & ~(DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE | FB_DIGAMMA_CIRCLE);
     if (buttons & DIGAMMA_B) mapped |= DIGAMMA_A;
     if (buttons & FB_DIGAMMA_TRIANGLE) mapped |= DIGAMMA_B;
     if (buttons & DIGAMMA_A) mapped |= FB_DIGAMMA_TRIANGLE;
+    if (buttons & FB_DIGAMMA_CIRCLE) mapped |= FB_DIGAMMA_L3;
     return mapped;
 }
 

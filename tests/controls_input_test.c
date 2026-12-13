@@ -29,7 +29,8 @@ int main(void)
     assert(digamma_standard(DIGAMMA_B | DIGAMMA_A | FB_DIGAMMA_CIRCLE, DIGAMMA_GENESIS) ==
            (DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE));
     assert(digamma_standard(other | FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == (other | DIGAMMA_A));
-    assert(digamma_square_triangle(FB_DIGAMMA_CIRCLE) == 0);
+    assert(digamma_square_triangle(FB_DIGAMMA_CIRCLE) == FB_DIGAMMA_L3);  // SNES Y, Genesis Z
+    assert(digamma_standard(FB_DIGAMMA_TRIANGLE, DIGAMMA_GENESIS) == FB_DIGAMMA_L3);  // Genesis Z
 
     struct digamma_l1_input l1 = {0};
     assert(!tick(&l1, 1.0, DIGAMMA_SELECT, DIGAMMA_SELECT));

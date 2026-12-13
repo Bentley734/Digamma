@@ -16,7 +16,6 @@ PRELUDE = r"""
 #include <time.h>
 #include <unistd.h>
 #include "audio.h"
-#include "fruitymusic.h"
 
 #define PHONE_AUDIO_TV 1
 #define PHONE_AUDIO_PAD 2
@@ -66,16 +65,6 @@ static int receiver_mode, pending_ack, sent_audio, sent_silence, releases;
 static int native_opened, native_closed, native_audio;
 static int fail_background_open, fail_background_write, background_opened, main_opened, volume_set;
 static struct lease_header next_ack;
-static void (*local_read)(int16_t block[1024]);
-
-int fruitymusic_start(void (*read_pcm)(int16_t block[1024]))
-{
-    assert(read_pcm);
-    local_read = read_pcm;
-    return 0;
-}
-void fruitymusic_stop(void) { local_read = NULL; }
-int fruitymusic_streaming(void) { return local_read != NULL; }
 
 static void millisecond(void)
 {
@@ -360,24 +349,7 @@ int main(void)
 
     assert(digamma_audio_active(0) == 0);
     wait_count(&native_closed, 4);
-    int direct_before_source = counter(&native_opened);
-    int probe_before_source = counter(&sent_silence);
-    assert(digamma_audio_set_output(OUTPUT_FRUITYMUSIC) == 0 && local_read);
-    int16_t block[grain * channels];
-    local_read(block);
-    assert(block[0] == 0 && block[1] == 0);
-    assert(digamma_audio_active(1) == 0);
-    feed_mono(900);
-    local_read(block);
-    assert(block[0] == 900 && block[1] == 900);
-    assert(!strcmp(digamma_audio_status(), "Game audio streaming to FruityMusic"));
-    digamma_audio_stats(&stats);
-    assert(stats.input_frames == 4096 && stats.output_frames == grain && stats.peak == 900);
-    assert(counter(&native_opened) == direct_before_source && counter(&sent_silence) == probe_before_source);
-    assert(digamma_audio_active(0) == 0);
-    local_read(block);
-    for (size_t i = 0; i < grain * channels; ++i) assert(!block[i]);
-    assert(digamma_audio_set_output(OUTPUT_PS5) == 0 && !local_read);
+    assert(digamma_audio_set_output(OUTPUT_PS5) == 0);
     assert(!digamma_audio_set_output(OUTPUT_PHONE));
     assert(!digamma_audio_active(1));
     phone_ready = 1;
@@ -385,7 +357,7 @@ int main(void)
     digamma_audio_shutdown();
     assert(phone_closed == 3);
     assert(digamma_audio_active(1) == -1);
-    puts("Passed Phone pacing and release, interpolation, exclusive FruityMusic and Plexify routing, PS5 fallback and mute/release");
+    puts("Passed Phone pacing and release, interpolation, Plexify routing, PS5 fallback and mute/release");
 }
 """
 

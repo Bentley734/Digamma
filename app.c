@@ -18,7 +18,7 @@
 
 enum { HOME, PLAY, FIRST_LIBRARY, SETTINGS = FIRST_LIBRARY + DIGAMMA_SECTION_COUNT, PAGE_COUNT, ROWS = 5 };
 enum { HELP_SLOT = 6 };
-enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, PREF_COUNT };
+enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, SPEED, PREF_COUNT };
 static const struct {
     int action;
     const char *file;
@@ -28,8 +28,9 @@ static const struct {
     [SCALE] = {EV_DIGAMMA_SCALING, "scale", 2},
     [VIDEO] = {EV_DIGAMMA_OUTPUT, "output", 2},
     [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 2},
-    [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},
-    [AUDIO_ROUTE] = {EV_DIGAMMA_AUDIO_ROUTE, "audio-output", 3},
+    [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},           /* the Sound row: Phone, PS5 or Off */
+    [AUDIO_ROUTE] = {-1, "audio-output", 3},           /* 0 PS5, 2 Phone (1 was FruityMusic: Phone now) */
+    [SPEED] = {EV_DIGAMMA_SPEED, "fast-forward", 4},
 };
 static const int row_events[ROWS] = {
     EV_DIGAMMA_CART0, EV_DIGAMMA_CART1, EV_DIGAMMA_CART2, EV_DIGAMMA_CART3, EV_DIGAMMA_CART4,
@@ -37,13 +38,13 @@ static const int row_events[ROWS] = {
 static const char *const system_titles[DIGAMMA_SECTION_COUNT] = {
     "Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis",
 };
-static const char *const setting_labels[PREF_COUNT][DIGAMMA_THEME_COUNT] = {
+static const unsigned speed_percent[4] = {150, 200, 300, 400};  /* while L3 is held */
+static const char *const setting_labels[PREF_COUNT][4] = {
     [THEME] = {"Theme · Pocket Black", "Theme · Atomic Purple", "Theme · Plain"},
     [SCALE] = {"Scale · Integer", "Scale · Fit"},
     [VIDEO] = {"Video · 30 FPS", "Video · Native"},
     [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle"},
-    [MUTE] = {"Game audio · On", "Game audio · Muted"},
-    [AUDIO_ROUTE] = {"Output · PS5", "Output · FruityMusic", "Output · Phone"},
+    [SPEED] = {"Fast forward · 150%", "Fast forward · 200%", "Fast forward · 300%", "Fast forward · 400%"},
 };
 
 struct shelf {
@@ -69,6 +70,7 @@ static struct {
     uint16_t edges;
     int armed, running, audio_requested, picture_shown, skin_shown, suppress_start;
     int back;  /* the page L1 + R3 returns to (Circle is a game button here) */
+    int fast;  /* L3 held: fast forward */
     const char *audio_status;
     uint8_t pixels[DIGAMMA_FRAME_BYTES];
 } play = {.scale = 3};
@@ -155,9 +157,10 @@ static void show_shelves(void)
 
 static void show_settings(void)
 {
-    for (int i = 0; i < AUDIO_ROUTE; ++i)
+    for (int i = 0; i <= BUTTONS; ++i)
         phone_text(i, setting_labels[i][phone.settings[i]]);
-    phone_text(6, setting_labels[AUDIO_ROUTE][phone.output]);
+    phone_text(4, phone.settings[MUTE] ? "Sound · Off" : phone.output == OUTPUT_PHONE ? "Sound · Phone" : "Sound · PS5");
+    phone_text(6, setting_labels[SPEED][phone.settings[SPEED]]);
 }
 
 static void show_cartridges(void)
@@ -214,23 +217,43 @@ static void select_output(void)
     if (phone.output == output) return;
     phone.output = output;
     if (digamma_audio_set_output(output))
-        set_notice("Could not start the FruityMusic source on port 9136");
+        set_notice("Could not change the sound output");
     if (phone.page == SETTINGS) show_settings();
 }
 
-static void change_preference(enum preference setting)
+static void save_preference(enum preference setting)
 {
-    unsigned choices = preferences[setting].choices;
-    if (setting == AUDIO_ROUTE && !phone_audio_available()) --choices;
-    unsigned current = setting == AUDIO_ROUTE ? phone.output : phone.settings[setting];
-    phone.settings[setting] = (current + 1) % choices;
     uint8_t value = '0' + phone.settings[setting];
     char path[DIGAMMA_PATH_CAP];
     if (!make_path(path, phone_dir(), preferences[setting].file) || digamma_replace_save(path, &value, 1))
         set_notice("Could not write the preference");
     else
         set_notice("");
-    if (setting == AUDIO_ROUTE) select_output();
+}
+
+/* The Sound row: Phone (when FruitBasket has it), PS5, Off, then around again. */
+static void next_sound(void)
+{
+    if (phone.settings[MUTE]) {
+        phone.settings[MUTE] = 0;
+        phone.settings[AUDIO_ROUTE] = phone_audio_available() ? OUTPUT_PHONE : OUTPUT_PS5;
+    } else if (phone.output == OUTPUT_PHONE) {
+        phone.settings[AUDIO_ROUTE] = OUTPUT_PS5;
+    } else {
+        phone.settings[MUTE] = 1;
+    }
+    save_preference(MUTE);
+    save_preference(AUDIO_ROUTE);
+    select_output();
+}
+
+static void change_preference(enum preference setting)
+{
+    if (setting == MUTE && phone.page == SETTINGS) next_sound();
+    else {
+        phone.settings[setting] = (phone.settings[setting] + 1) % preferences[setting].choices;
+        save_preference(setting);
+    }
     update_audio();
 }
 
@@ -243,16 +266,16 @@ static void show_controls(void)
 {
     /* One short line per row (layout.py CONTROL_SLOTS); rows left over stay blank. */
     const int alt = phone.settings[BUTTONS];
-    const char *rows[4] = {"D-pad Move     R1 Start", NULL, NULL, NULL};
+    const char *rows[5] = {"D-pad Move     R1 Start", NULL, NULL, NULL, NULL};
     int n = 1;
     switch (play.system) {
     case DIGAMMA_SNES:
         rows[n++] = alt ? "Square A     Triangle B" : "Circle A     Cross B";
-        rows[n++] = alt ? "Cross X     L3 Y     L2 L     R2 R" : "Triangle X     Square Y     L2 L     R2 R";
+        rows[n++] = alt ? "Cross X     Circle Y     L2 L     R2 R" : "Triangle X     Square Y     L2 L     R2 R";
         break;
     case DIGAMMA_GENESIS:
         rows[n++] = alt ? "Square A     Triangle B     Cross C" : "Square A     Cross B     Circle C";
-        rows[n++] = "L2 X     R2 Y     L3 Z";
+        rows[n++] = alt ? "L2 X     R2 Y     Circle Z" : "L2 X     R2 Y     Triangle Z";
         break;
     case DIGAMMA_GBA:
         rows[n++] = alt ? "Square A     Triangle B" : "Circle A     Cross B";
@@ -262,9 +285,10 @@ static void show_controls(void)
         rows[n++] = alt ? "Square A     Triangle B" : "Circle A     Cross B";
         break;
     }
-    rows[n++] = play.system == DIGAMMA_GENESIS ? "Tap L1 Mode     L1 + R3 Exit" : "Tap L1 Select     L1 + R3 Exit";
-    static const int slots[4] = {3, 4, 8, 9};
-    for (int i = 0; i < 4; ++i) phone_text(slots[i], rows[i] ? rows[i] : " ");
+    rows[n++] = play.system == DIGAMMA_GENESIS ? "Tap L1 Mode     Hold L3 Fast forward" : "Tap L1 Select     Hold L3 Fast forward";
+    rows[n++] = "L1 + R3 Exit";
+    static const int slots[5] = {3, 4, 8, 9, 7};
+    for (int i = 0; i < 5; ++i) phone_text(slots[i], rows[i] ? rows[i] : " ");
     show_mute_hint();
 }
 
@@ -280,6 +304,7 @@ static void reset_controls(void)
 {
     play.help = (struct digamma_l1_input){0};
     play.edges = 0;
+    play.fast = 0;
     play.suppress_start = 0;
     phone_int(HELP_SLOT, 0);
 }
@@ -361,6 +386,9 @@ static int pad_ready(int fresh, uint16_t buttons, uint16_t newly_pressed, uint16
 
 static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
 {
+    play.fast = !!(*held & FB_DIGAMMA_L3);
+    *held &= ~FB_DIGAMMA_L3;
+    *edges &= ~FB_DIGAMMA_L3;
     int was_help = digamma_help_visible(&play.help);
     digamma_l1_filter(&play.help, now, held, edges);
     int show_help = digamma_help_visible(&play.help);
@@ -386,7 +414,7 @@ static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
 
 static void run_frame_clock(double now, uint16_t held)
 {
-    const double interval = digamma_frame_seconds();
+    const double interval = digamma_frame_seconds() * (play.fast ? 100.0 / speed_percent[phone.settings[SPEED]] : 1.0);
     if (now - play.next_core > 0.150 || play.next_core - now > 0.150) {
         play.next_core = now;
         play.edges = 0;
@@ -555,6 +583,7 @@ void app_init(void)
     mkdir_if_needed(phone.save_dir);
     if (phone.rom_dir[0]) digamma_rom_create_folders(phone.rom_dir);
     phone.settings[AUDIO_ROUTE] = OUTPUT_PHONE;
+    phone.settings[SPEED] = 1;  /* 200% */
     for (size_t i = 0; i < PREF_COUNT; ++i) {
         char path[DIGAMMA_PATH_CAP];
         uint8_t value;
@@ -562,6 +591,7 @@ void app_init(void)
             !digamma_read_save(path, &value, 1) && value >= '0' &&
             (unsigned)(value - '0') < preferences[i].choices) phone.settings[i] = value - '0';
     }
+    if (phone.settings[AUDIO_ROUTE] != OUTPUT_PS5) phone.settings[AUDIO_ROUTE] = OUTPUT_PHONE;
     atexit(shutdown_app);
     scan_roms();
     select_output();

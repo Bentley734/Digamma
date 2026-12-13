@@ -114,7 +114,7 @@ def main():
         assert not visible(settings, {ui.PAGE(): 0})
         assert visible(settings, {ui.PAGE(): 8, ui.INT(4): 0})
         settings_events = (("THEME", 0), ("SCALING", 1), ("OUTPUT", 2),
-                           ("BUTTONS", 3), ("AUDIO", 4), ("AUDIO_ROUTE", 6))
+                           ("BUTTONS", 3), ("AUDIO", 4), ("SPEED", 6))
         for event, slot in settings_events:
             button = named(tree, f"BTN_DIGAMMA_{event}_P8")
             # Each option has one text node and one value binding. A failed

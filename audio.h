@@ -6,7 +6,7 @@
 
 /* Each foreground playback session chooses its output once. Disabling audio
  * discards queued samples and releases any active Plexify lease. */
-enum digamma_output { OUTPUT_PS5, OUTPUT_FRUITYMUSIC, OUTPUT_PHONE };
+enum digamma_output { OUTPUT_PS5, OUTPUT_PHONE = 2 };  /* 1 was FruityMusic */
 int digamma_audio_set_output(enum digamma_output output);
 void digamma_audio_tick(double now);
 int digamma_audio_active(int active);

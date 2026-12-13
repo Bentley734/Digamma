@@ -1,5 +1,4 @@
 #include "audio.h"
-#include "fruitymusic.h"
 #include "phone.h"
 
 #include <netinet/in.h>
@@ -63,7 +62,7 @@ static struct {
     enum status status;
     int active, running, stopping;
     enum digamma_output output;
-    int phone_handle, fruitymusic_error, fruitymusic_primed;
+    int phone_handle;
     double phone_next;
     uint64_t session;
     size_t read, count;
@@ -286,18 +285,6 @@ void digamma_audio_tick(double now)
 #endif
 }
 
-static void fruitymusic_pcm(int16_t block[grain * channels])
-{
-    pthread_mutex_lock(&audio.lock);
-    if (audio.active && audio.output == OUTPUT_FRUITYMUSIC) {
-        audio.fruitymusic_primed = fill_block(block, audio.fruitymusic_primed);
-        record_output(block, audio.fruitymusic_primed);
-    } else {
-        memset(block, 0, grain * channels * sizeof *block);
-    }
-    pthread_mutex_unlock(&audio.lock);
-}
-
 static void *playback(void *ignored)
 {
     (void)ignored;
@@ -447,7 +434,6 @@ static void new_session(int enable)
     ++audio.session;
     audio.read = audio.count = audio.phase = 0;
     audio.have_previous = 0;
-    audio.fruitymusic_primed = 0;
     audio.stats = (struct digamma_audio_stats){0};
     pthread_cond_signal(&audio.update);
 }
@@ -461,22 +447,14 @@ int digamma_audio_set_output(enum digamma_output output)
     }
     audio.output = output;
     pthread_mutex_unlock(&audio.lock);
-
-    int result = 0;
-    if (output == OUTPUT_FRUITYMUSIC) result = fruitymusic_start(fruitymusic_pcm);
-    else fruitymusic_stop();
-
-    pthread_mutex_lock(&audio.lock);
-    audio.fruitymusic_error = result != 0;
-    pthread_mutex_unlock(&audio.lock);
-    return result;
+    return 0;
 }
 
 int digamma_audio_active(int active)
 {
     int result = 0;
     pthread_mutex_lock(&audio.lock);
-    if (audio.stopping || (audio.output == OUTPUT_FRUITYMUSIC && audio.fruitymusic_error)) result = active ? -1 : 0;
+    if (audio.stopping) result = active ? -1 : 0;
     else {
         if (active && audio.output == OUTPUT_PS5 && !audio.running) {
             result = pthread_create(&audio.thread, NULL, playback, NULL);
@@ -495,7 +473,6 @@ void digamma_audio_shutdown(void)
     audio.stopping = 1;
     new_session(0);
     pthread_mutex_unlock(&audio.lock);
-    fruitymusic_stop();
     if (join) pthread_join(audio.thread, NULL);
 }
 
@@ -514,10 +491,7 @@ const char *digamma_audio_status(void)
     };
     pthread_mutex_lock(&audio.lock);
     const char *label = labels[audio.status];
-    int live_source = audio.output == OUTPUT_FRUITYMUSIC && audio.active;
     pthread_mutex_unlock(&audio.lock);
-    if (live_source) return fruitymusic_streaming() ? "Game audio streaming to FruityMusic"
-                                                    : "Waiting for FruityMusic to play Digamma Live";
     return label;
 }
 

@@ -1,4 +1,0 @@
-# Optional Digamma Live source for FruityMusic. This is a local stream.
-url=http://127.0.0.1:9136
-api_key=digamma-local
-user=Digamma

@@ -19,7 +19,7 @@ from cores.snes import build as snes
 ROOT = Path(__file__).resolve().parent
 PLATFORM = "x86_64-sie-ps5"
 APP_SOURCES = (
-    "app.c", "audio.c", "emulation.c", "frame.c", "fruitymusic.c", "gb_core.c", "presentation.c",
+    "app.c", "audio.c", "emulation.c", "frame.c", "gb_core.c", "presentation.c",
     "rom_library.c", "save_file.c", "vendor/binjgb/common.c",
     "vendor/binjgb/emulator.c", "vendor/binjgb/memory.c",
 )
