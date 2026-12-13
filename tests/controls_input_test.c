@@ -32,6 +32,10 @@ int main(void)
     assert(digamma_square_triangle(FB_DIGAMMA_CIRCLE) == FB_DIGAMMA_L3);  // SNES Y, Genesis Z
     assert(digamma_standard(FB_DIGAMMA_TRIANGLE, DIGAMMA_GENESIS) == FB_DIGAMMA_L3);  // Genesis Z
 
+    assert(digamma_swap_ab(digamma_standard(DIGAMMA_A, DIGAMMA_GB)) == DIGAMMA_A);  // Cross A
+    assert(digamma_swap_ab(digamma_standard(FB_DIGAMMA_CIRCLE, DIGAMMA_GBA)) == DIGAMMA_B);  // Circle B
+    assert(digamma_swap_ab(other) == other);
+
     struct digamma_l1_input l1 = {0};
     assert(!tick(&l1, 1.0, DIGAMMA_SELECT, DIGAMMA_SELECT));
     assert(!tick(&l1, 2.0, DIGAMMA_SELECT, 0));

@@ -152,6 +152,12 @@ int main(int argc, char **argv)
     assert(!strcmp(texts[4], "Sound · PS5") && output == OUTPUT_PS5);
     app_event(EV_DIGAMMA_SPEED);
     assert(!strcmp(texts[6], "Fast forward · 300%"));
+    app_event(EV_DIGAMMA_BUTTONS);
+    assert(strstr(texts[3], "Square/Triangle"));
+    app_event(EV_DIGAMMA_BUTTONS);
+    assert(strstr(texts[3], "A/B swapped"));
+    app_event(EV_DIGAMMA_BUTTONS);
+    assert(strstr(texts[3], "Standard"));
     app_event(PHONE_EV_PAGE(0));
     assert(!strcmp(texts[1], "1") && values[1] == 1);
     app_event(PHONE_EV_PAGE(1));  // Resume from the start screen

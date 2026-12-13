@@ -45,6 +45,15 @@ static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system sy
     return mapped;
 }
 
+/* A/B swapped: Standard with A and B traded (Cross A, Circle B). */
+static inline uint16_t digamma_swap_ab(uint16_t buttons)
+{
+    uint16_t mapped = buttons & ~(DIGAMMA_A | DIGAMMA_B);
+    if (buttons & DIGAMMA_A) mapped |= DIGAMMA_B;
+    if (buttons & DIGAMMA_B) mapped |= DIGAMMA_A;
+    return mapped;
+}
+
 /* Square/Triangle: Square A, Triangle B, Cross for SNES X and Genesis C, Circle for SNES Y and Genesis Z. */
 static inline uint16_t digamma_square_triangle(uint16_t buttons)
 {
