@@ -22,19 +22,20 @@ int main(void)
     assert(digamma_square_triangle(other | DIGAMMA_B | FB_DIGAMMA_TRIANGLE) ==
            (other | DIGAMMA_A | DIGAMMA_B));
 
-    assert(digamma_standard(FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == DIGAMMA_A);
-    assert(digamma_standard(DIGAMMA_A, DIGAMMA_GBA) == DIGAMMA_B);  // Cross
+    assert(digamma_standard(FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == DIGAMMA_B);
+    assert(digamma_standard(DIGAMMA_A, DIGAMMA_GBA) == DIGAMMA_A);  // Cross
     assert(digamma_standard(DIGAMMA_B | FB_DIGAMMA_TRIANGLE, DIGAMMA_NES) == 0);
     assert(digamma_standard(FB_DIGAMMA_TRIANGLE | DIGAMMA_B, DIGAMMA_SNES) == (FB_DIGAMMA_TRIANGLE | FB_DIGAMMA_L3));
     assert(digamma_standard(DIGAMMA_B | DIGAMMA_A | FB_DIGAMMA_CIRCLE, DIGAMMA_GENESIS) ==
            (DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE));
-    assert(digamma_standard(other | FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == (other | DIGAMMA_A));
+    assert(digamma_standard(other | FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == (other | DIGAMMA_B));
     assert(digamma_square_triangle(FB_DIGAMMA_CIRCLE) == FB_DIGAMMA_L3);  // SNES Y, Genesis Z
     assert(digamma_standard(FB_DIGAMMA_TRIANGLE, DIGAMMA_GENESIS) == FB_DIGAMMA_L3);  // Genesis Z
 
-    assert(digamma_swap_ab(digamma_standard(DIGAMMA_A, DIGAMMA_GB)) == DIGAMMA_A);  // Cross A
-    assert(digamma_swap_ab(digamma_standard(FB_DIGAMMA_CIRCLE, DIGAMMA_GBA)) == DIGAMMA_B);  // Circle B
-    assert(digamma_swap_ab(other) == other);
+    assert(digamma_standard(digamma_swap_cross_circle(DIGAMMA_A), DIGAMMA_GB) == DIGAMMA_B);  // Cross B
+    assert(digamma_standard(digamma_swap_cross_circle(FB_DIGAMMA_CIRCLE), DIGAMMA_GBA) == DIGAMMA_A);  // Circle A
+    assert(digamma_standard(digamma_swap_cross_circle(DIGAMMA_A), DIGAMMA_GENESIS) == FB_DIGAMMA_TRIANGLE);  // Cross C
+    assert(digamma_swap_cross_circle(other) == other);
 
     struct digamma_l1_input l1 = {0};
     assert(!tick(&l1, 1.0, DIGAMMA_SELECT, DIGAMMA_SELECT));

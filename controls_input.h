@@ -21,8 +21,7 @@ struct digamma_l1_input {
 /* The host sends Cross as A, Square as B, and Triangle and Circle in their own bits.
  * The cores read A, B, Triangle (SNES X, Genesis C) and L3 (SNES Y, Genesis Z). */
 
-/* Standard: the buttons sit where they are on the original pads. Circle A and
- * Cross B; SNES adds Triangle X and Square Y; Genesis is Square A, Cross B, Circle C,
+/* Standard: Cross A and Circle B; SNES adds Triangle X and Square Y; Genesis is Square A, Cross B, Circle C,
  * Triangle Z. The L3 bit arrives clear (L3 is fast forward) and stands for SNES Y / Genesis Z here. */
 static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system system)
 {
@@ -36,8 +35,8 @@ static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system sy
         if (triangle) mapped |= FB_DIGAMMA_L3;
         return mapped;
     }
-    if (circle) mapped |= DIGAMMA_A;
-    if (cross) mapped |= DIGAMMA_B;
+    if (cross) mapped |= DIGAMMA_A;
+    if (circle) mapped |= DIGAMMA_B;
     if (system == DIGAMMA_SNES) {
         if (triangle) mapped |= FB_DIGAMMA_TRIANGLE;
         if (square) mapped |= FB_DIGAMMA_L3;
@@ -45,12 +44,12 @@ static inline uint16_t digamma_standard(uint16_t buttons, enum digamma_system sy
     return mapped;
 }
 
-/* A/B swapped: Standard with A and B traded (Cross A, Circle B). */
-static inline uint16_t digamma_swap_ab(uint16_t buttons)
+/* X/O swapped: Cross and Circle trade places before Standard (Cross arrives in the A bit). */
+static inline uint16_t digamma_swap_cross_circle(uint16_t buttons)
 {
-    uint16_t mapped = buttons & ~(DIGAMMA_A | DIGAMMA_B);
-    if (buttons & DIGAMMA_A) mapped |= DIGAMMA_B;
-    if (buttons & DIGAMMA_B) mapped |= DIGAMMA_A;
+    uint16_t mapped = buttons & ~(DIGAMMA_A | FB_DIGAMMA_CIRCLE);
+    if (buttons & DIGAMMA_A) mapped |= FB_DIGAMMA_CIRCLE;
+    if (buttons & FB_DIGAMMA_CIRCLE) mapped |= DIGAMMA_A;
     return mapped;
 }
 

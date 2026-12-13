@@ -160,7 +160,7 @@ int main(int argc, char **argv)
     app_event(EV_DIGAMMA_BUTTONS);
     assert(strstr(texts[3], "Square/Triangle"));
     app_event(EV_DIGAMMA_BUTTONS);
-    assert(strstr(texts[3], "A/B swapped"));
+    assert(strstr(texts[3], "X/O swapped"));
     app_event(EV_DIGAMMA_BUTTONS);
     assert(strstr(texts[3], "Standard"));
     app_event(PHONE_EV_PAGE(0));

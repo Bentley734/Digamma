@@ -27,7 +27,7 @@ static const struct {
     [THEME] = {EV_DIGAMMA_THEME, "theme", DIGAMMA_THEME_COUNT},
     [SCALE] = {EV_DIGAMMA_SCALING, "scale", 2},
     [VIDEO] = {EV_DIGAMMA_OUTPUT, "output", 2},
-    [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 3},  /* 0 Standard, 1 Square/Triangle, 2 A/B swapped */
+    [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 3},  /* 0 Standard, 1 Square/Triangle, 2 X/O swapped */
     [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},           /* the Sound row: Phone, PS5 or Off */
     [AUDIO_ROUTE] = {-1, "audio-output", 3},           /* 0 PS5, 2 Phone (1 was FruityMusic: Phone now) */
     [SPEED] = {EV_DIGAMMA_SPEED, "fast-forward", 4},
@@ -44,7 +44,7 @@ static const char *const setting_labels[PREF_COUNT][4] = {
     [THEME] = {"Theme · Pocket Black", "Theme · Atomic Purple", "Theme · Plain"},
     [SCALE] = {"Scale · Integer", "Scale · Fit"},
     [VIDEO] = {"Video · 30 FPS", "Video · Native"},
-    [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle", "Buttons · A/B swapped"},
+    [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle", "Buttons · X/O swapped"},
     [SPEED] = {"Fast forward · 150%", "Fast forward · 200%", "Fast forward · 300%", "Fast forward · 400%"},
     [FAST_KEY] = {"L3 · Hold to fast forward", "L3 · Toggle fast forward"},
 };
@@ -273,19 +273,19 @@ static void show_controls(void)
     int n = 1;
     switch (play.system) {
     case DIGAMMA_SNES:
-        rows[n++] = alt ? "Square A     Triangle B" : swap ? "Cross A     Circle B" : "Circle A     Cross B";
+        rows[n++] = alt ? "Square A     Triangle B" : swap ? "Circle A     Cross B" : "Cross A     Circle B";
         rows[n++] = alt ? "Cross X     Circle Y     L2 L     R2 R" : "Triangle X     Square Y     L2 L     R2 R";
         break;
     case DIGAMMA_GENESIS:
-        rows[n++] = alt ? "Square A     Triangle B     Cross C" : swap ? "Cross A     Square B     Circle C" : "Square A     Cross B     Circle C";
+        rows[n++] = alt ? "Square A     Triangle B     Cross C" : swap ? "Square A     Circle B     Cross C" : "Square A     Cross B     Circle C";
         rows[n++] = alt ? "L2 X     R2 Y     Circle Z" : "L2 X     R2 Y     Triangle Z";
         break;
     case DIGAMMA_GBA:
-        rows[n++] = alt ? "Square A     Triangle B" : swap ? "Cross A     Circle B" : "Circle A     Cross B";
+        rows[n++] = alt ? "Square A     Triangle B" : swap ? "Circle A     Cross B" : "Cross A     Circle B";
         rows[n++] = "L2 L     R2 R";
         break;
     default:
-        rows[n++] = alt ? "Square A     Triangle B" : swap ? "Cross A     Circle B" : "Circle A     Cross B";
+        rows[n++] = alt ? "Square A     Triangle B" : swap ? "Circle A     Cross B" : "Cross A     Circle B";
         break;
     }
     const char *fast = phone.settings[FAST_KEY] ? "L3 Fast forward on / off" : "Hold L3 Fast forward";
@@ -414,12 +414,12 @@ static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
         *held = digamma_square_triangle(*held);
         *edges = digamma_square_triangle(*edges);
     } else {
+        if (phone.settings[BUTTONS] == 2) {
+            *held = digamma_swap_cross_circle(*held);
+            *edges = digamma_swap_cross_circle(*edges);
+        }
         *held = digamma_standard(*held, play.system);
         *edges = digamma_standard(*edges, play.system);
-        if (phone.settings[BUTTONS] == 2) {
-            *held = digamma_swap_ab(*held);
-            *edges = digamma_swap_ab(*edges);
-        }
     }
 }
 
