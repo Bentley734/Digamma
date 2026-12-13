@@ -241,6 +241,7 @@ def settings_page():
         setting("DIGAMMA_BUTTONS", "Buttons", 3),
         setting("DIGAMMA_AUDIO", "Sound", 4),
         setting("DIGAMMA_SPEED", "Fast forward", 6),
+        setting("DIGAMMA_FAST_KEY", "L3", 7),
     ], ui.LP(), padding=14)
 
 

@@ -18,7 +18,7 @@
 
 enum { HOME, PLAY, FIRST_LIBRARY, SETTINGS = FIRST_LIBRARY + DIGAMMA_SECTION_COUNT, PAGE_COUNT, ROWS = 5 };
 enum { HELP_SLOT = 6 };
-enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, SPEED, PREF_COUNT };
+enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, SPEED, FAST_KEY, PREF_COUNT };
 static const struct {
     int action;
     const char *file;
@@ -31,6 +31,7 @@ static const struct {
     [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},           /* the Sound row: Phone, PS5 or Off */
     [AUDIO_ROUTE] = {-1, "audio-output", 3},           /* 0 PS5, 2 Phone (1 was FruityMusic: Phone now) */
     [SPEED] = {EV_DIGAMMA_SPEED, "fast-forward", 4},
+    [FAST_KEY] = {EV_DIGAMMA_FAST_KEY, "fast-forward-key", 2},  /* 0 hold L3, 1 L3 turns it on / off */
 };
 static const int row_events[ROWS] = {
     EV_DIGAMMA_CART0, EV_DIGAMMA_CART1, EV_DIGAMMA_CART2, EV_DIGAMMA_CART3, EV_DIGAMMA_CART4,
@@ -45,6 +46,7 @@ static const char *const setting_labels[PREF_COUNT][4] = {
     [VIDEO] = {"Video · 30 FPS", "Video · Native"},
     [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle", "Buttons · A/B swapped"},
     [SPEED] = {"Fast forward · 150%", "Fast forward · 200%", "Fast forward · 300%", "Fast forward · 400%"},
+    [FAST_KEY] = {"L3 · Hold to fast forward", "L3 · Toggle fast forward"},
 };
 
 struct shelf {
@@ -161,6 +163,7 @@ static void show_settings(void)
         phone_text(i, setting_labels[i][phone.settings[i]]);
     phone_text(4, phone.settings[MUTE] ? "Sound · Off" : phone.output == OUTPUT_PHONE ? "Sound · Phone" : "Sound · PS5");
     phone_text(6, setting_labels[SPEED][phone.settings[SPEED]]);
+    phone_text(7, setting_labels[FAST_KEY][phone.settings[FAST_KEY]]);
 }
 
 static void show_cartridges(void)
@@ -285,7 +288,10 @@ static void show_controls(void)
         rows[n++] = alt ? "Square A     Triangle B" : swap ? "Cross A     Circle B" : "Circle A     Cross B";
         break;
     }
-    rows[n++] = play.system == DIGAMMA_GENESIS ? "Tap L1 Mode     Hold L3 Fast forward" : "Tap L1 Select     Hold L3 Fast forward";
+    const char *fast = phone.settings[FAST_KEY] ? "L3 Fast forward on / off" : "Hold L3 Fast forward";
+    char last[80];
+    snprintf(last, sizeof last, "%s     %s", play.system == DIGAMMA_GENESIS ? "Tap L1 Mode" : "Tap L1 Select", fast);
+    rows[n++] = last;
     rows[n++] = "L1 + R3 Exit";
     static const int slots[5] = {3, 4, 8, 9, 7};
     for (int i = 0; i < 5; ++i) phone_text(slots[i], rows[i] ? rows[i] : " ");
@@ -386,7 +392,8 @@ static int pad_ready(int fresh, uint16_t buttons, uint16_t newly_pressed, uint16
 
 static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
 {
-    play.fast = !!(*held & FB_DIGAMMA_L3);
+    if (phone.settings[FAST_KEY]) play.fast ^= !!(*edges & FB_DIGAMMA_L3);
+    else play.fast = !!(*held & FB_DIGAMMA_L3);
     *held &= ~FB_DIGAMMA_L3;
     *edges &= ~FB_DIGAMMA_L3;
     int was_help = digamma_help_visible(&play.help);

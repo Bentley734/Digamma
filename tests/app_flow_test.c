@@ -152,6 +152,11 @@ int main(int argc, char **argv)
     assert(!strcmp(texts[4], "Sound · PS5") && output == OUTPUT_PS5);
     app_event(EV_DIGAMMA_SPEED);
     assert(!strcmp(texts[6], "Fast forward · 300%"));
+    assert(strstr(texts[7], "Hold"));
+    app_event(EV_DIGAMMA_FAST_KEY);
+    assert(strstr(texts[7], "Toggle"));
+    app_event(EV_DIGAMMA_FAST_KEY);
+    assert(strstr(texts[7], "Hold"));
     app_event(EV_DIGAMMA_BUTTONS);
     assert(strstr(texts[3], "Square/Triangle"));
     app_event(EV_DIGAMMA_BUTTONS);
