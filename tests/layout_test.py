@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import operator
 import os
 from pathlib import Path
@@ -13,6 +14,39 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview=False):
+    """Check the packed tiles against the full phone rectangle, including shared edges."""
+    from phonekit.game import kid, text
+
+    if legacy:
+        xs, ys, top = (0, 124), (0,), 768
+    elif sp:
+        xs, ys, top = (0, 124), (0, 108, 212, 320), 0
+    else:
+        xs, ys, top = (0, 124, 248), (0, 124, 248), 672
+    left, offset, divisor = (564, 8, 6) if preview else (0, 0, 1)
+    sx = 864 / (xs[-1] + 128) / divisor
+    sy = (1536 - top) / (ys[-1] + 128) / divisor
+    boxes = {}
+    for row, y in enumerate(ys):
+        for col, x in enumerate(xs):
+            name = f"{prefix}{row * len(xs) + col}"
+            tile = widget(name)
+            params = kid(tile, "LayoutParams")
+            assert text(kid(params, "horizontalAlignment")) == "HALIGN_LEFT", name
+            assert text(kid(params, "verticalAlignment")) == "VALIGN_TOP", name
+            actual = geometry(tile)
+            expected = (left + x * sx, offset + top / divisor + y * sy, 128 * sx, 128 * sy)
+            assert all(math.isclose(a, b, abs_tol=1e-6) for a, b in zip(actual, expected)), (name, actual, expected)
+            # Even when the renderer snaps edges inward, adjacent tiles must meet.
+            x0, y0, w, h = actual
+            if col:
+                assert math.ceil(x0) <= math.floor(boxes[row, col - 1][0]), name
+            if row:
+                assert math.ceil(y0) <= math.floor(boxes[row - 1, col][1]), name
+            boxes[row, col] = x0 + w, y0 + h
 
 
 def main():
@@ -88,7 +122,7 @@ def main():
                        env={**os.environ, "FRUITBASKET": str(sdk)})
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.5"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.6"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
@@ -145,10 +179,9 @@ def main():
         assert not find(tree, lambda node: node[1] == "HashParameter" and text(node) == "PAGE_UP")
         assert not values(canvas, "HashParameter") and "focusable" not in values(canvas, "Name")
         assert not visible(canvas, {ui.PAGE(): 0, ui.INT(2): 105, ui.INT(6): 2})
-        for i in range(9):
-            assert geometry(widget(f"Shell{i}")) == (288 * (i % 3), 672 + 288 * (i // 3), 288, 288)
+        check_skin_grid(widget, geometry, "Shell")
+        check_skin_grid(widget, geometry, "ShellSP", sp=True)
         for i in range(8):
-            assert geometry(widget(f"ShellSP{i}")) == (432 * (i % 2), (0, 378, 729, 1107)[i // 2], 432, 432)
             assert texture(widget(f"ShellSP{i}")) == texture(widget(f"Shell{i}"))
 
         # The frame is centered in a transparent square. Its visible pixels must
@@ -260,12 +293,11 @@ def main():
             assert values(button, "HashParameter") == ["DIGAMMA_" + event] * 2
         preview = widget("SkinPreview")
         for prefix, count, shape in (("", 9, 1), ("SP", 8, 2)):
+            check_skin_grid(widget, geometry, "SkinPreview" + prefix, sp=bool(prefix), preview=True)
             for i in range(count):
                 name = f"SkinPreview{prefix}{i}"
                 art = widget(f"Shell{prefix}{i}")
                 assert texture(widget(name)) == texture(art)
-                x, y, w, h = geometry(art)
-                assert geometry(widget(name)) == (564 + x//6, 8 + round(y/6), w//6, h//6)
                 for value in (0, 1, 2):
                     assert (name in visible(preview, {ui.INT(2): value})) == (value == shape)
 

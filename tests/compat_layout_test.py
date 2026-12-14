@@ -11,6 +11,11 @@ import subprocess
 import sys
 import tempfile
 
+if __package__:
+    from .layout_test import check_skin_grid
+else:
+    from layout_test import check_skin_grid
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -93,7 +98,7 @@ def main():
         counts = _binding_limit(tree)
         assert max(counts.values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.5"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.6"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
@@ -139,6 +144,8 @@ def main():
             else:
                 assert host_keys in (keys[1:5], keys[1:])
         tile_names = [f"Shell0_{i}" for i in range(9)] if hd else ["Shell0_0", "Shell0_1", "Shell1_0", "Shell1_1"]
+        check_skin_grid(widget, geometry, "Shell0_", legacy=not hd)
+        check_skin_grid(widget, geometry, "Shell1_", sp=hd, legacy=not hd)
         for index, name in enumerate(("FitPlain", *tile_names)):
             key = picture.key(texture(widget(name)))
             side = 256 if index == 0 else 128
@@ -147,11 +154,9 @@ def main():
             if index and hd:
                 i = index - 1
                 assert f"#define PIC_SHELL{i} {index} " in header
-                assert geometry(widget(name)) == (288 * (i % 3), 672 + 288 * (i // 3), 288, 288)
                 assert not values(kid(widget(name), "SpecializedLayoutParams"), "Stretch")
                 if i < 8:
                     sp = widget(f"Shell1_{i}")
-                    assert geometry(sp) == (432 * (i % 2), (0, 378, 729, 1107)[i // 2], 432, 432)
                     assert texture(sp) == texture(widget(name))
                     assert not values(kid(sp, "SpecializedLayoutParams"), "Stretch")
             elif index:
@@ -159,9 +164,6 @@ def main():
                 skin = ("POCKET_BLACK", "ATOMIC_PURPLE")[theme]
                 assert f"#define PIC_SKIN_{skin}_{half} {index} " in header
                 tile = widget(name)
-                assert geometry(tile) == (432 * half, 768, 432, 768)
-                assert text(kid(kid(tile, "LayoutParams"), "horizontalAlignment")) == "HALIGN_LEFT"
-                assert text(kid(kid(tile, "LayoutParams"), "verticalAlignment")) == "VALIGN_TOP"
                 assert values(kid(tile, "SpecializedLayoutParams"), "Stretch") == ["FILL"]
 
         grid, canvas = widget("GRD_Content"), widget("GameplayCanvas")

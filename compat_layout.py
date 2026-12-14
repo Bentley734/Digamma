@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
 from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, text
 
-from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, compat_skin_pieces, skin_pieces
+from theme_art import (PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, COMPAT_GRID, PANEL_GRID, SP_GRID,
+                       compat_skin_pieces, skin_pieces)
 
 
 HD = False
@@ -144,11 +145,11 @@ def shell_images():
                 layout = ui.LP(side, side, ha="HALIGN_LEFT", m=(x, y, 0, 0))
                 yield gameplay_image(f"Shell{shape}_{i}", skin_tiles[i], layout, states)
         return
-    width, height = PHONE_WIDTH // 2, PHONE_HEIGHT // 2
     for theme, pair in enumerate(skin_tiles):
         states = frame_states((theme,), range(2, 6), ready=(1,))
         for i, tile in enumerate(pair):
-            layout = ui.LP(width, height, ha="HALIGN_LEFT", m=(i * width, height, 0, 0))
+            x, y, width = COMPAT_GRID[i]
+            layout = ui.LP(width, PHONE_HEIGHT // 2, ha="HALIGN_LEFT", m=(x, y, 0, 0))
             yield gameplay_image(f"Shell{theme}_{i}", tile, layout, states, fill=True)
 
 
@@ -207,9 +208,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.5",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.6",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Dedicated Settings page with eight controls beside the library",
+    changes="Overlap controller skin tiles to prevent seams when the phone scales",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 

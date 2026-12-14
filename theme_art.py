@@ -8,12 +8,27 @@ from PIL import Image
 PHONE_WIDTH = 864
 PHONE_HEIGHT = 1536
 TILE_SIZE = 128
-# Tile positions are in phone coordinates. The lower deck is a 3x3
-# square. An SP needs the entire height, so the same slots serve a 2x4
-# layout with overlapping rows aligned to BC7 blocks.
-SP_ROWS = (0, 112, 216, 328)
-PANEL_GRID = tuple((x * 288, 672 + y * 288, 288) for y in range(3) for x in range(3))
-SP_GRID = tuple((x * 432, row * 432 // TILE_SIZE, 432) for row in SP_ROWS for x in range(2))
+# Adjacent images cover at least one common 4x4 BC7 block. Use the same
+# origins for sampling and layout so fractional scaling cannot open a gap
+# or duplicate a row of artwork. Keep ps5_skins.c in sync for imported PNGs.
+TILE_STEP = TILE_SIZE - 4
+PANEL_SIZE = TILE_SIZE + 2 * TILE_STEP
+SP_WIDTH = TILE_SIZE + TILE_STEP
+SP_HEIGHT = SP_WIDTH * PHONE_HEIGHT // PHONE_WIDTH
+SP_ROWS = (0, 108, 212, SP_HEIGHT - TILE_SIZE)
+PAIR = (0, TILE_STEP)
+PANEL_ORIGINS = tuple((x * TILE_STEP, y * TILE_STEP) for y in range(3) for x in range(3))
+SP_ORIGINS = tuple((x, y) for y in SP_ROWS for x in PAIR)
+
+
+def phone_grid(origins, width, top=0):
+    scale = PHONE_WIDTH / width
+    return tuple((x * scale, top + y * scale, TILE_SIZE * scale) for x, y in origins)
+
+
+PANEL_GRID = phone_grid(PANEL_ORIGINS, PANEL_SIZE, PHONE_HEIGHT - PHONE_WIDTH)
+SP_GRID = phone_grid(SP_ORIGINS, SP_WIDTH)
+COMPAT_GRID = phone_grid(((x, 0) for x in PAIR), SP_WIDTH, PHONE_HEIGHT // 2)
 
 ROOT = Path(__file__).resolve().parent
 PHONE_ICON = str(ROOT / "icon.png")
@@ -42,8 +57,9 @@ def lower_panel(name, size):
 def compat_skin_pieces(name):
     # Compat17 paints exactly two square tiles. Split the lower half of
     # the screen vertically, compensating for each portrait box at draw time.
-    image = lower_panel(name, (256, 228)).resize((256, 128), Image.Resampling.LANCZOS)
-    return tuple(image.crop((x, 0, x + TILE_SIZE, TILE_SIZE)) for x in (0, TILE_SIZE))
+    height = SP_WIDTH * (PHONE_HEIGHT // 2) // PHONE_WIDTH
+    image = lower_panel(name, (SP_WIDTH, height)).resize((SP_WIDTH, TILE_SIZE), Image.Resampling.LANCZOS)
+    return tuple(image.crop((x, 0, x + TILE_SIZE, TILE_SIZE)) for x in PAIR)
 
 
 def skin_pieces(name):
@@ -57,12 +73,11 @@ def skin_pieces(name):
         image.paste(shell, (32, 0))
         if max(v for _, v in image.convert("RGB").crop((102, 108, 762, 548)).getextrema()) > 12:
             raise ValueError("Check the Rayquaza SP screen placement")
-        # Three extra black rows complete the last BC7 block at the bottom.
-        image = image.crop((0, 0, PHONE_WIDTH, 1539)).resize((256, 456), Image.Resampling.LANCZOS)
-        origins = [(x, y) for y in SP_ROWS for x in (0, TILE_SIZE)]
+        image = image.resize((SP_WIDTH, SP_HEIGHT), Image.Resampling.LANCZOS)
+        origins = SP_ORIGINS
     else:
-        image = lower_panel(name, (384, 384))
-        origins = [(x, y) for y in (0, 128, 256) for x in (0, 128, 256)]
+        image = lower_panel(name, (PANEL_SIZE, PANEL_SIZE))
+        origins = PANEL_ORIGINS
     tiles = [image.crop((x, y, x + TILE_SIZE, y + TILE_SIZE)) for x, y in origins]
     if len(tiles) < len(PANEL_GRID):
         tiles.append(Image.new("RGBA", (TILE_SIZE, TILE_SIZE), "black"))

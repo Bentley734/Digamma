@@ -132,8 +132,8 @@ def shell_images(preview=False):
         tiles = []
         for i, (x, y, side) in enumerate(grid):
             if preview:
-                x, y, side = 564 + x // 6, 8 + round(y / 6), side // 6
-            tiles.append(ui.image(f"{prefix}{i}", skin_tiles[i], ui.LP(side, side, m=(x, y, 0, 0))))
+                x, y, side = 564 + x / 6, 8 + y / 6, side / 6
+            tiles.append(ui.image(f"{prefix}{i}", skin_tiles[i], ui.LP(side, side, ha="HALIGN_LEFT", m=(x, y, 0, 0))))
         # A single alpha binding per whole skin avoids the phone's limit of
         # 32 bindings to any one value. Keep every texture initialized.
         layer = ui.panel(f"Deck{prefix}", tiles, ui.FILL(),
@@ -188,9 +188,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.5",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.6",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Dedicated Settings page with eight controls on compat17 and compat17 HD",
+    changes="Overlap controller skin tiles to prevent seams when the phone scales",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 

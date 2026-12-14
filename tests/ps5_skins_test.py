@@ -73,7 +73,37 @@ def main():
     args = parser.parse_args()
     sys.path.insert(0, str(args.fruitbasket.resolve() / "sdk/layout"))
     import numpy as np
-    from phonekit.picture import decode_bc7_mode6
+    from phonekit.picture import bc7, decode_bc7_mode6
+    sys.path.insert(0, str(ROOT))
+    from theme_art import SKINS, compat_skin_pieces, skin_pieces
+
+    # Check every decoded pixel in the overlap, including the four-way
+    # crossings. A simple concatenation would miss repeated or shifted art.
+    def stitch(tiles, xs, ys, name):
+        result = np.empty((ys[-1] + 128, xs[-1] + 128, 4), dtype=np.uint8)
+        for row, y in enumerate(ys):
+            for col, x in enumerate(xs):
+                dest = result[y:y+128, x:x+128]
+                tile = tiles[row * len(xs) + col]
+                if col:
+                    w = xs[col-1] + 128 - x
+                    assert w >= 4 and np.array_equal(dest[:, :w], tile[:, :w]), (name, x, y, "left")
+                if row:
+                    h = ys[row-1] + 128 - y
+                    assert h >= 4 and np.array_equal(dest[:h], tile[:h]), (name, x, y, "top")
+                dest[:] = tile
+        return result
+
+    def decode_art(pieces):
+        return [decode_bc7_mode6(bc7(np.asarray(tile)), 32, 32) for tile in pieces]
+
+    panel_axis, pair, sp_rows = (0, 124, 248), (0, 124), (0, 108, 212, 320)
+    for label, source in SKINS:
+        if source:
+            axes = (pair, sp_rows) if source == "rayquaza-sp" else (panel_axis, panel_axis)
+            stitch(decode_art(skin_pieces(source)), *axes, label)
+    for source in ("pocket-black", "atomic-purple"):
+        stitch(decode_art(compat_skin_pieces(source)), pair, (0,), source)
 
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
@@ -84,14 +114,14 @@ def main():
         (skins / "incomplete.png").write_bytes((ROOT / "assets/pikachu.png").read_bytes()[:-1])
         Image.new("RGB", (8, 8)).save(skins / "small.png")
         Image.new("RGB", (64, 128), "blue").save(skins / "unsupported.png")
-        panel = Image.new("RGBA", (384, 684), (255, 255, 255, 0))
-        panel.paste((255, 0, 0, 255), (0, 348, 192, 684))
-        panel.paste((0, 0, 255, 255), (192, 348, 384, 684))
+        panel = Image.new("RGBA", (376, 669), (255, 255, 255, 0))
+        panel.paste((255, 0, 0, 255), (0, 340, 188, 669))
+        panel.paste((0, 0, 255, 255), (188, 340, 376, 669))
         # Single-texel stripes across tile boundaries detect downsampling or gaps.
-        panel.paste((255, 255, 255, 255), (127, 348, 128, 684))
-        panel.paste((255, 255, 255, 255), (0, 556, 384, 557))
+        panel.paste((255, 255, 255, 255), (127, 340, 128, 669))
+        panel.paste((255, 255, 255, 255), (0, 541, 376, 542))
         panel.save(skins / "a panel.png")
-        Image.new("RGB", (384, 384), "white").save(skins / "tall.png")
+        Image.new("RGB", (376, 376), "white").save(skins / "tall.png")
         shell = Image.new("RGBA", (240, 420), (0, 128, 0, 255))
         shell.paste((0, 0, 0, 0), (40, 25, 200, 135))
         shell.save(skins / "window.PNG")
@@ -112,33 +142,27 @@ def main():
             assert len(data) == 9 * 16384
             tiles = [decode_bc7_mode6(data[i:i+16384], 32, 32) for i in range(0, len(data), 16384)]
             if name in ("panel", "tall"):
-                panel = np.vstack([np.hstack(tiles[i:i+3]) for i in (0, 3, 6)])
-                assert panel.shape == (384, 384, 4)
-                assert panel[:48, :, :3].max() <= 1
+                panel = stitch(tiles, panel_axis, panel_axis, name)
+                assert panel.shape == (376, 376, 4)
+                assert panel[:44, :, :3].max() <= 1 and panel[:47, :120, :3].max() <= 1
                 if name == "tall":
-                    assert panel[48:, 24:360, :3].min() >= 254
-                    assert panel[:, :24, :3].max() <= 1 and panel[:, 360:, :3].max() <= 1
+                    assert panel[47:, 23:352, :3].min() >= 254
+                    assert panel[:, :23, :3].max() <= 1 and panel[:, 352:, :3].max() <= 1
                 else:
-                    assert panel[48:, :124, 0].min() >= 254 and panel[48:, 192:, 2].min() >= 254
-                    assert panel[48:252, 127, 1].min() >= 254
-                    assert panel[48:252, 126, 1].max() <= 1 and panel[48:252, 128, 1].max() <= 1
-                    assert panel[256, 128:, :3].min() >= 254 and panel[257, 128:, 1].max() <= 1
+                    assert panel[47:, :124, 0].min() >= 254 and panel[47:, 188:, 2].min() >= 254
+                    assert panel[48:248, 127, 1].min() >= 254
+                    assert panel[48:248, 126, 1].max() <= 1 and panel[48:248, 128, 1].max() <= 1
+                    assert panel[248, 128:, :3].min() >= 254 and panel[249, 128:, 1].max() <= 1
             else:
                 assert tiles[8][:, :, :3].max() <= 1
-                sp = np.empty((456, 256, 4), dtype=np.uint8)
-                end = 0
-                for i, top in enumerate((0, 112, 216, 328)):
-                    pair = np.hstack(tiles[2*i:2*i+2])
-                    assert np.array_equal(sp[top:end], pair[:end-top]), name
-                    end = top + 128
-                    sp[top:end] = pair
-                assert sp[32:163, 30:226, :3].max() <= 12, name
+                sp = stitch(tiles, pair, sp_rows, name)
+                assert sp[31:160, 29:223, :3].max() <= 12, name
                 assert sp[80, 16, 1] >= 60 and sp[340, 108, 1] >= 50, name
                 if name == "window":
-                    assert sp[31, 128, 1] >= 120 and sp[163, 128, 1] >= 120
-                    assert sp[80, 29, 1] >= 120 and sp[80, 226, 1] >= 120
-        print(f"PS5 PNG loader passed for {len(panels)} lower panels, 384x384 controls, 256x456 SP, "
-              "discovery, replacement, invalid files, BC7 order and LCD alignment.")
+                    assert sp[30, 128, 1] >= 120 and sp[160, 128, 1] >= 120
+                    assert sp[80, 28, 1] >= 120 and sp[80, 223, 1] >= 120
+        print(f"PS5 PNG loader passed for {len(panels)} lower panels, 376x376 controls, 252x448 SP, "
+              "discovery, replacement, invalid files, overlapping BC7 tiles and LCD alignment.")
 
 
 if __name__ == "__main__":
