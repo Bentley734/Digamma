@@ -1,24 +1,26 @@
 <img align="right" width="80" height="80" alt="Digamma palm icon" src="icon.png">
 
-# Digamma for PS5 · v0.4.7
+# Digamma for PS5 · v0.4.8
 
-**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.7/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.7/Digamma-PS5-v0.4.7.zip) · [Windows version](https://github.com/Bentley734/Digamma-PC)
+**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.8/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.8/Digamma-PS5-v0.4.8.zip) · [Windows version](https://github.com/Bentley734/Digamma-PC)
 
 Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. The same app works with **FruitBasket compat17**, **compat17 HD** and [upstream FruitBasket 0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9). It reads `/data/fruitbasket/phoned/version` once at startup and loads one phone interface. The same ROMs, battery saves, manual states and Quick Resume work across all three. Simulated phone tests passed. Console rendering, speed and audio still need a hardware check.
 
 | Cartridge library | Settings | Atomic Purple | Rayquaza SP |
 | :---: | :---: | :---: | :---: |
-| ![Settings beside Refresh](docs/ps5/ps5-compat17-home.png) | ![Eight settings with Rayquaza SP highlighted](docs/ps5/ps5-compat17-settings.png) | ![Game Boy Color demo with the Atomic Purple panel](docs/ps5/ps5-compat17-panel.png) | ![Game Boy Color demo in the SP screen](docs/ps5/ps5-compat17-play.png) |
+| ![Golden Hour library on compat17 HD](docs/ps5/ps5-compat17-home.png) | ![Vice Pink Dark with Menu style selected](docs/ps5/ps5-compat17-settings.png) | ![Game Boy Color demo with the Atomic Purple panel](docs/ps5/ps5-compat17-panel.png) | ![Game Boy Color demo in the SP screen](docs/ps5/ps5-compat17-play.png) |
 
 *FruitBasket SDK previews of compat17 HD using demo data.*
 
-## What changed in v0.4.7
+## What changed in v0.4.8
 
-**Full-resolution skins are back.** HD controller panels use 384 × 384 pixels, SP skins use 256 × 456, and the two original compat17 panels use 256 × 128. This also restores full resolution for imported PNGs on compat17 HD and upstream.
+Choose **Settings → Menu style** and press **Left / Right** to try the eight PC styles. Each change takes effect immediately. Digamma saves your choice in `menu-style` and restores it on compat17, compat17 HD and upstream, even when you switch hosts.
 
-To cover gaps when the phone scales, Digamma draws slightly wider copies of the artwork behind the tile edges. The visible tiles keep their original positions and detail. This works with the existing FruitBasket texture slots and leaves the game screen in place. You can keep your current host, PNGs and saved skin preference.
+![The eight Digamma menu styles on compat17 HD](docs/ps5/ps5-menu-styles.png)
 
-The bundled skin textures match v0.4.5 byte for byte. Tests at eight simulated phone widths found no gaps between tiles. Rendering on a physical PS5 still needs verification.
+*FruitBasket SDK previews of the compat17 HD library. The four designs are iPhone, Liquid Glass, Golden Hour and Vice Pink. Each has a dark variant.*
+
+Compat17 and compat17 HD draw the wallpapers with native phone shapes, including pixel-art palms at sunset. Upstream uses the PC-inspired wallpaper textures. Both approaches keep the PS5 navigation and leave the full-resolution controller skins and seam fix from v0.4.7 in place. No FruitBasket update is required.
 
 [Cartridge browser](docs/ps5/ps5-compat17-browser.png) · [Compat17 HD gameplay](docs/ps5/ps5-compat17-hd.png) · [Upstream library](docs/ps5/ps5-library.png) · [Upstream Settings](docs/ps5/ps5-settings.png) · [Upstream Game tools](docs/ps5/ps5-game-tools.png)
 
@@ -34,7 +36,7 @@ If you switch hosts, restart Digamma after the new host is running. If the versi
 
 ### Checking startup
 
-The first screen should show **Cartridge library** with six systems, even with no ROMs installed. With HD, `/data/fruitbasket/phoned/version` should read `0.1-compat17-live-hd`. Check the latest launch in `/data/fruitbasket/apps/digamma/digamma.log` for `Digamma 0.4.7, phone interface compat17 HD` (or `compat17` on the original host), `Compat17 library ready` and `screen delivered`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from that session. Leave your saves and settings in place.
+The first screen should show **Cartridge library** with six systems, even with no ROMs installed. With HD, `/data/fruitbasket/phoned/version` should read `0.1-compat17-live-hd`. Check the latest launch in `/data/fruitbasket/apps/digamma/digamma.log` for `Digamma 0.4.8, phone interface compat17 HD` (or `compat17` on the original host), `Compat17 library ready` and `screen delivered`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from that session. Leave your saves and settings in place.
 
 Digamma recognizes `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/` and `roms/Genesis/`, plus older flat libraries in `roms/`. The game runs at its cartridge rate and the phone displays up to 30 pictures per second.
 
@@ -78,7 +80,7 @@ Continue to save in the game. Battery saves stay in `saves/`. PS5 snapshots in `
 
 **Compat17 HD and upstream** share the same selection, including PNG filenames. The 17 choices include 15 control panels at 384 × 384, Rayquaza SP at 256 × 456 and Plain. Only the artwork changes resolution. The game keeps its aspect ratio.
 
-On compat17 HD, open **Settings** beside **Refresh**. The first row is **Game skin**. Press **Left / Right** to choose a skin. The name appears here and the artwork appears during play. Upstream includes previews in **Settings → Game skin** and has a separate **Menu style** choice for iPhone, Liquid Glass, Golden Hour or Vice Pink, each with a dark variant.
+Open **Settings** beside **Refresh**. **Menu style** changes the library, cartridge browser and Settings. Move down one row to **Game skin** and press **Left / Right** to choose the controller artwork separately. Compat17 HD shows the name here and the artwork during play. Upstream also shows a preview in Settings.
 
 **Original compat17** offers Pocket Black and Atomic Pink with 256 × 128 control panels, plus Plain. Digamma stores this choice separately in `compat17-theme`.
 

@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
 from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, text
 
+from compat_wallpaper import menu_background
+from ps5_menu import STYLES, badge, menu_button, menu_chrome, surface
 from theme_art import (PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, COMPAT_GRID, PANEL_GRID, SP_GRID,
                        compat_skin_pieces, skin_layer, skin_pieces)
 
@@ -73,14 +75,15 @@ def page_tile(name, page, width, height, children, *, primary=False, highlighted
         behaviors.insert(1, ui.ITEM("uiFocusedScriptEventBehavior", ui.V("Name", "focus"),
                                     ui.V("EventChannel", "CELLPHONE"),
                                     ui.V("HashParameter", ui.event(focus_event))))
+    face = ([ui.rect("TileSurface", ACCENT, radius=14, alpha=94), *children] if primary else
+            surface("Tile", children, ui.INT(0), packed=True))
+    if name.startswith("System"):
+        face.append(badge(int(name[6:])))
     return ui.panel(
         name,
         [ui.rect(f"{name}Focus", style="WIDGET_FOCUS_ADORNMENT", radius=18,
                  binding=ui.focus_binding() if highlighted else None),
-         ui.panel("TileInterior", [
-             ui.rect("TileSurface", ACCENT if primary else BLACK, radius=14, alpha=94 if primary else 79),
-             *children,
-         ], ui.FILL(m=(6, 6, 6, 6)))],
+         ui.panel("TileInterior", face, ui.FILL(m=(6, 6, 6, 6)))],
         ui.LP(width, height), behaviors,
     )
 
@@ -128,7 +131,7 @@ def tools_card():
 
 
 def frame_states(themes, scales, ready=(0, 1)):
-    # 0 = menus, 120 = starting. Odd values identify the classic theme or
+    # 0..7 = menus, 120 = starting. Odd values identify the classic theme or
     # HD shape modulo six. Adding 36 acknowledges the skin without changing it.
     return {PLAY_START + 2 * theme + 1 + 6 * scale + 36 * painted: 100
             for theme in themes for scale in scales for painted in ready}
@@ -193,16 +196,21 @@ class DigammaLayout(App):
             element for element in children
             if not find([element], lambda node: node[1] == "Name" and text(node) == "GameplayPlaceholder")
         ]
+        menu_chrome(tree)
         canvas = gameplay_canvas()
         canvas[3].insert(2, copy.deepcopy(kid(named(tree, "RECT_Background"), "DependencyLayoutParams")))
+        background = named(tree, "RECT_Background")
+        backdrop = menu_background()
+        backdrop[3].insert(2, copy.deepcopy(kid(background, "DependencyLayoutParams")))
+        children.insert(children.index(background) + 1, backdrop)
         children.append(canvas)
         return top, tree
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.7",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.8",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Restore full-resolution skins and cover seams behind the original artwork",
+    changes="Bring eight PC menu styles to compat17 and refresh all PS5 menus",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 
@@ -221,12 +229,16 @@ else:
 
 
 def heading(name, title):
-    return line(name, title, size=43, height=76)
+    return ui.panel(name + "Bar", [
+        ui.rect(name + "Tint", BLACK, radius=20, alpha=70),
+        line(name, title, size=43, width=WIDTH - 54, height=76),
+    ], ui.LP(WIDTH, 84, ha="HALIGN_CENTER"))
 
 
 def system_tile(index):
     return page_tile(f"System{index}", LIBRARY_PAGE, 375, 120, [
-        ui.label("SystemName", SYSTEMS[index], lp=ui.CENTER(332, 63), color=INK,
+        ui.label("SystemName", SYSTEMS[index], lp=ui.LP(262, 63, ha="HALIGN_LEFT",
+                 va="VALIGN_CENTER", m=(84, 0, 0, 0)), color=INK,
                  size=35, halign="LEFT", fit=True),
     ], focus_event=f"DIGAMMA_SYS{index}")
 
@@ -242,10 +254,16 @@ def choice_label(name, label, states):
 def setting(event, slot=None, *, choices=(), shift=0):
     event = "DIGAMMA_" + event
     content = [
-        line("SettingPrev", "‹", size=44, width=WIDTH - 72, color=ACCENT),
-        line("SettingNext", "›", size=44, width=WIDTH - 72, color=ACCENT, align="RIGHT"),
+        line("SettingPrev", "‹", size=44, width=WIDTH - 72, color=INK),
+        line("SettingNext", "›", size=44, width=WIDTH - 72, color=INK, align="RIGHT"),
     ]
-    if choices:
+    if event == "DIGAMMA_STYLE":
+        for i, style in enumerate(STYLES):
+            content.append(ui.label(f"StyleName{i}", f"Menu style · {style}", lp=ui.CENTER(WIDTH - 148, 64),
+                                    color=INK, size=35, halign="CENTER", fit=True,
+                                    binding=ui.bind_alpha(ui.INT(0), {i: 100, i + len(STYLES): 100}, default=0)))
+        content.insert(0, ui.rect("StyleSurface", "COLOR_BACKGROUND_XDARK", radius=14, alpha=82))
+    elif choices:
         for index, title in enumerate(choices):
             states = [i for i in range(12) if (i >> shift) % len(choices) == index]
             content.append(choice_label(f"{event}_{index}", title, states))
@@ -256,8 +274,10 @@ def setting(event, slot=None, *, choices=(), shift=0):
         content.append(ui.label("SettingValue", " ", lp=ui.LP(WIDTH - 148, 62, ha="HALIGN_CENTER",
                                 va="VALIGN_CENTER", m=(0, 35 if slot == 0 else 0, 0, 0)), color=INK,
                                 size=35, halign="CENTER", fit=True, binding=ui.bind_text(ui.TEXT(slot))))
-    button = ui.button(event, "", WIDTH, 128 if slot == 0 else 100, radius=18,
-                       content=ui.panel(f"{event}Content", content, ui.FILL()))
+    if event != "DIGAMMA_STYLE":
+        content = surface("Setting", content, ui.INT(0), packed=True)
+    button = menu_button(event, WIDTH, 116 if slot == 0 else 94,
+                         ui.panel(f"{event}Content", content, ui.FILL()))
     kid(kid(button, "BehaviorSet"), "Behaviors")[3].append(ui.adjustable(event))
     button[3].insert(button[3].index(kid(button, "Name")),
                      ui.bind_if("BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE(), SETTINGS_PAGE))
@@ -279,7 +299,9 @@ def notice(name, top=0):
         ui.rect("NoticeBack", BLACK, radius=18, alpha=86),
         line(f"{name}Text", size=31, width=706, slot=5, height=88, wrap=True),
     ], ui.LP(WIDTH, 92, ha="HALIGN_CENTER", m=(0, top, 0, 0)))
-    return show_when(card, ui.INT(0), 1)
+    if name == "GameplayMessage":
+        return show_when(card, ui.INT(0), 1)
+    return show_when(card, ui.INT(0), len(STYLES), "GREATER_EQUAL")
 
 
 @app.screen
@@ -299,6 +321,7 @@ def library_home():
 def settings_page():
     return ui.stack("SettingsPage", [
         heading("SettingsHeading", "Settings"), notice("SettingsNotice"),
+        setting("STYLE"),
         setting("THEME", 0),
         setting("SCALING", 1),
         setting("OUTPUT", 2),
@@ -307,16 +330,18 @@ def settings_page():
         setting("VOLUME", 4),
         setting("AUDIO", choices=("Game audio · On", "Game audio · Muted"), shift=1),
         setting("AUDIO_ROUTE", choices=("Output · PS5", "Output · FruityMusic")),
-        line("SettingsHelp", "Left / right   Change value     Circle   Back", size=29,
-             height=72, align="CENTER", color=MUTED),
-    ], ui.LP(), padding=10)
+        ui.panel("SettingsGuide", [
+            ui.rect("GuideTint", BLACK, radius=18, alpha=72),
+            line("SettingsHelp", "Left / right   Change value     Circle   Back", size=29,
+                 height=48, align="CENTER"),
+        ], ui.LP(WIDTH, 72)),
+    ], ui.LP(), padding=8)
 
 
 def cartridge(index):
-    item = ui.button(
-        f"DIGAMMA_CART{index}", "", WIDTH, 93, radius=18,
-        content=line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT"),
-    )
+    labels = [line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT")]
+    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 93,
+                       ui.panel("CartridgeBody", surface("Cartridge", labels, ui.INT(2)), ui.FILL()))
     return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
 
 
@@ -326,8 +351,8 @@ def system_library():
         ui.label("StartText", "Play selected cartridge", lp=ui.CENTER(), color=BLACK, size=35)
     ], primary=True)
     return ui.stack("SystemLibrary", [
-        ui.panel("SystemHeading", [
-            ui.label(f"SystemTitle{i}", title, lp=ui.CENTER(WIDTH, 76), size=43, color=INK, halign="LEFT",
+        ui.panel("SystemHeading", [ui.rect("HeadingTint", BLACK, radius=18, alpha=70)] + [
+            ui.label(f"SystemTitle{i}", title, lp=ui.CENTER(WIDTH - 54, 76), size=43, color=INK, halign="LEFT",
                      binding=ui.bind_alpha(ui.INT(1), {i: 100, i + len(SYSTEMS): 100}, default=0))
             for i, title in enumerate(SYSTEMS)
         ], ui.LP(WIDTH, 76)),

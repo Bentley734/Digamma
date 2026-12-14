@@ -108,12 +108,21 @@ static void mkdir_if_needed(const char *path)
 #endif
 }
 
+/* Compat17 has only three app integers. Home and Settings share the
+ * style index with the notice flag. Play and the browser use slot 0
+ * for their original purposes. */
+static void menu_status(void)
+{
+    phone_int(0, (int)phone.settings[STYLE] + (phone.notice[0] ? STYLES : 0));
+}
+
 static void set_notice(const char *message)
 {
     snprintf(phone.notice, sizeof phone.notice, "%s", message);
     phone_text(5, message[0] ? phone.notice : " ");
-    if (!digamma_classic || phone.page == HOME || phone.page == PLAY || phone.page == SETTINGS)
-        phone_int(digamma_classic ? 0 : 4, message[0] != 0);
+    if (!digamma_classic) phone_int(4, message[0] != 0);
+    else if (phone.page == PLAY) phone_int(0, message[0] != 0);
+    else if (phone.page == HOME || phone.page == SETTINGS) menu_status();
 }
 
 static void show_name(int field, const char *name, const char *prefix)
@@ -176,7 +185,7 @@ static void show_shelves(void)
 {
     const char *resume = phone.loaded[0] ? phone.loaded : phone.recent;
     if (digamma_classic) {
-        phone_int(0, phone.notice[0] != 0);
+        menu_status();
         phone_int(1, *resume != 0);
         if (*resume) show_name(0, resume, "Quick Resume · ");
         return;
@@ -197,9 +206,18 @@ static unsigned volume(void)
 
 static unsigned speed(void) { return 2u << phone.settings[SPEED]; }
 
+static void menu_style(void)
+{
+    /* The gameplay layer is gated by the Play page. Reuse its mode
+     * (compat17) or overlay (upstream) field while browsing. */
+    phone_int(digamma_classic ? 2 : HELP_SLOT, (int)phone.settings[STYLE]);
+}
+
 static void set_wallpaper(void)
 {
-    phone_picture(PIC_WALLPAPER, wallpapers[phone.settings[STYLE]], sizeof wallpapers[0]);
+    menu_style();
+    if (!digamma_classic)
+        phone_picture(PIC_WALLPAPER, wallpapers[phone.settings[STYLE]], sizeof wallpapers[0]);
 }
 
 static int apply_skin(void)
@@ -261,7 +279,7 @@ static void show_settings(void)
             phone_text(k, setting_labels[k][phone.settings[k]]);
         snprintf(text, sizeof text, "Volume · %u%%", volume());
         phone_text(4, text);
-        phone_int(0, phone.notice[0] != 0);
+        menu_status();
         phone_int(1, phone.settings[SPEED] * 4 + phone.settings[MUTE] * 2 + phone.settings[AUDIO_ROUTE]);
         return;
     }
@@ -510,10 +528,10 @@ static void enter_page(int next)
     if (previous == PLAY) suspend_play();
     play.armed = 0;
     phone.page = next;
+    if (next != PLAY) menu_style();
     if (digamma_classic) {
         phone_log("Compat17 page %d -> %d", previous, next);
         if (next == PLAY) phone_int(0, 0);
-        else phone_int(2, 0);
     }
     if (next == HOME) {
         show_shelves();
@@ -1112,7 +1130,6 @@ void app_init(void)
 {
     phone_log("Digamma %s, phone interface %s", APP_VERSION,
               digamma_hd ? "compat17 HD" : digamma_classic ? "compat17" : "upstream");
-    if (digamma_classic) phone_int(2, 0);
     if (!make_path(phone.rom_dir, phone_dir(), "roms")) phone.rom_dir[0] = '\0';
     if (!make_path(phone.save_dir, phone_dir(), "saves")) phone.save_dir[0] = '\0';
     mkdir_if_needed(phone.rom_dir);
@@ -1125,8 +1142,8 @@ void app_init(void)
     else {
         ps5_skins_init(phone_dir());
         refresh_skins(1);
-        if (!digamma_classic) set_wallpaper();
     }
+    set_wallpaper();
     atexit(shutdown_app);
     scan_roms();
     if (phone.settings[AUDIO_ROUTE] && digamma_audio_set_fruitymusic(1))

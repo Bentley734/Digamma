@@ -16,6 +16,7 @@ int digamma_classic, digamma_hd;
 void classic_event(int event);
 void phone_page(int n) { assert(!digamma_classic); requested = n; }
 static int shown, pad_available, audio_enabled, fruitymusic_enabled, pictures, pcm_batches;
+static int fail_music_start;
 static uint32_t capabilities;
 static unsigned volume, wallpaper_updates, thumbnails, shell_tiles;
 static int skin_ready;
@@ -23,6 +24,16 @@ static uint16_t buttons, edges, accelerator;
 static int32_t values[PHONE_INTS];
 static char texts[PHONE_TEXTS][256];
 static uint8_t last_frame[DIGAMMA_FRAME_BYTES], baseline[DIGAMMA_FRAME_BYTES];
+
+/* Keep different styles in the two test libraries to verify both directions
+ * of the shared menu-style preference after a process restart. */
+enum { GOLDEN_HOUR_DARK = 6, VICE_PINK_DARK = 7, MENU_STYLES = 8 };
+static const char *const style_labels[MENU_STYLES] = {
+    "Menu style · iPhone", "Menu style · iPhone Dark",
+    "Menu style · Liquid Glass", "Menu style · Liquid Glass Dark",
+    "Menu style · Golden Hour", "Menu style · Vice Pink",
+    "Menu style · Golden Hour Dark", "Menu style · Vice Pink Dark",
+};
 
 const char *phone_dir(void) { return directory; }
 double phone_now(void) { return now; }
@@ -109,6 +120,7 @@ int digamma_audio_active(int active) { audio_enabled = active; return 0; }
 int digamma_audio_set_fruitymusic(int enabled)
 {
     assert(!audio_enabled);
+    if (enabled && fail_music_start) return -1;
     fruitymusic_enabled = enabled;
     return 0;
 }
@@ -199,7 +211,7 @@ enum {
     C17_SYS0, C17_SYS1, C17_SYS2, C17_SYS3, C17_SYS4, C17_SYS5,
     C17_REFRESH, C17_PREV, C17_NEXT,
     C17_CART0, C17_CART1, C17_CART2, C17_CART3, C17_CART4,
-    C17_THEME, C17_SCALING, C17_OUTPUT, C17_BUTTONS, C17_SPEED, C17_VOLUME,
+    C17_STYLE, C17_THEME, C17_SCALING, C17_OUTPUT, C17_BUTTONS, C17_SPEED, C17_VOLUME,
     C17_AUDIO, C17_AUDIO_ROUTE
 };
 
@@ -221,28 +233,48 @@ static void classic_tools(uint16_t select)
     assert(values[1] == 2 && !audio_enabled && strstr(texts[2], "Save slot 1"));
 }
 
-static void classic_shelves(int selected_shelves)
+/* Only Home and Settings share the style signal with notice visibility.
+ * The cartridge browser still uses slot 0 for its row count. */
+static void classic_menu(int style)
+{
+    assert(values[0] == style && values[2] == style);
+    assert(!wallpaper_updates && !thumbnails);
+}
+
+static void classic_shelves(int selected_shelves, int style)
 {
     static const char *const suffix[] = {".gb", ".gbc", ".gba", ".nes", ".sfc", ".md"};
     for (int i = 0; i < 6; ++i) {
         classic_event(C17_SYS0 + i);
         classic_event(C17_LIBRARY);
-        assert(values[2] == 0 && values[0] == (i ? 1 : 5));
+        assert(values[2] == style && values[0] == (i ? 1 : 5));
         assert(values[1] == i + (i < selected_shelves ? 6 : 0));
         assert(strstr(texts[0], suffix[i]) && !audio_enabled);
         classic_event(C17_HOME);
-        assert(!values[2]);
+        classic_menu(style);
     }
 }
 
 static void classic_settings(void)
 {
     classic_event(C17_THEME); /* A hidden Settings row cannot change the skin. */
+    classic_event(C17_STYLE);
     classic_event(C17_SETTINGS);
     assert(!values[0] && !values[1] && !values[2]);
     assert(!strcmp(texts[0], "Pocket Black") && !strcmp(texts[1], "Scale · Integer"));
     assert(!strcmp(texts[2], "Video · 30 FPS") && !strcmp(texts[3], "Buttons · Standard"));
     assert(!strcmp(texts[4], "Volume · 100%"));
+
+    shell_tiles = 0;
+    for (int step = 1; step <= MENU_STYLES; ++step) {
+        classic_event(C17_STYLE);
+        classic_menu(step % MENU_STYLES);
+        assert(!values[1] && !strcmp(texts[0], "Pocket Black") && !shell_tiles);
+    }
+    classic_event(PHONE_EV_LEFT | C17_STYLE);
+    classic_menu(VICE_PINK_DARK);
+    classic_event(PHONE_EV_LEFT | C17_STYLE);
+    classic_menu(GOLDEN_HOUR_DARK);
 
     classic_event(C17_THEME);
     classic_event(C17_SCALING);
@@ -256,14 +288,23 @@ static void classic_settings(void)
     assert(volume == 95 && !strcmp(texts[4], "Volume · 95%"));
     classic_event(C17_AUDIO);
     assert(values[1] == 6 && !volume);
+    fail_music_start = 1;
+    classic_event(C17_AUDIO_ROUTE);
+    assert(!fruitymusic_enabled && strstr(texts[5], "FruityMusic"));
+    assert(values[0] == GOLDEN_HOUR_DARK + MENU_STYLES && values[2] == GOLDEN_HOUR_DARK);
+    fail_music_start = 0;
+    classic_event(PHONE_EV_LEFT | C17_AUDIO_ROUTE);
+    classic_menu(GOLDEN_HOUR_DARK);
     classic_event(C17_AUDIO_ROUTE);
     assert(values[1] == 7 && fruitymusic_enabled);
 
     /* Circle returns to Home. Reopening must repopulate the standalone page. */
     classic_event(C17_HOME);
-    assert(!values[1] && !values[2]);
+    classic_menu(GOLDEN_HOUR_DARK);
+    assert(!values[1]);
     classic_event(C17_SETTINGS);
-    assert(!values[0] && values[1] == 7 && !values[2] && !strcmp(texts[0], "Atomic Pink"));
+    classic_menu(GOLDEN_HOUR_DARK);
+    assert(values[1] == 7 && !strcmp(texts[0], "Atomic Pink"));
     classic_event(PHONE_EV_LEFT | C17_AUDIO_ROUTE);
     assert(values[1] == 6 && !fruitymusic_enabled);
     classic_event(PHONE_EV_LEFT | C17_AUDIO);
@@ -273,11 +314,13 @@ static void classic_settings(void)
     classic_event(PHONE_EV_LEFT | C17_BUTTONS);
     classic_event(PHONE_EV_LEFT | C17_OUTPUT);
     classic_event(PHONE_EV_LEFT | C17_SCALING);
-    assert(!values[0] && !values[1] && !values[2] && volume == 100);
+    classic_menu(GOLDEN_HOUR_DARK);
+    assert(!values[1] && volume == 100);
     assert(!strcmp(texts[0], "Atomic Pink") && !strcmp(texts[1], "Scale · Integer"));
     assert(!strcmp(texts[2], "Video · 30 FPS") && !strcmp(texts[3], "Buttons · Standard"));
     assert(!strcmp(texts[4], "Volume · 100%"));
     classic_event(C17_HOME);
+    classic_menu(GOLDEN_HOUR_DARK);
 }
 
 static void hd_skins(void)
@@ -293,10 +336,12 @@ static void hd_skins(void)
     for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
         shell_tiles = 0;
         classic_event(i == 0 ? PHONE_EV_LEFT | C17_THEME : C17_THEME);
-        assert(!strcmp(texts[0], names[i]) && shell_tiles == 0x1ff && !values[2]);
+        classic_menu(GOLDEN_HOUR_DARK);
+        assert(!strcmp(texts[0], names[i]) && shell_tiles == 0x1ff);
         if (i != 2 && i != 7 && i < 17) continue;
         int before = pictures;
         classic_event(C17_HOME);
+        classic_menu(GOLDEN_HOUR_DARK);
         assert(values[1] && strstr(texts[0], "Quick Resume"));
         classic_event(C17_PLAY);
         assert(values[2] == 120);
@@ -306,7 +351,8 @@ static void hd_skins(void)
         assert(pictures > before && audio_enabled && values[2] == 121 + 2 * shape + 6 * scale + 36);
         classic_event(C17_HOME);
         classic_event(C17_SETTINGS);
-        assert(!values[2] && !audio_enabled && !strcmp(texts[0], names[i]));
+        classic_menu(GOLDEN_HOUR_DARK);
+        assert(!audio_enabled && !strcmp(texts[0], names[i]));
     }
     classic_event(C17_HOME);
     /* Leave the custom SP selected for the restart and cross-host checks. */
@@ -316,13 +362,14 @@ static void hd_skins(void)
 static void classic_flow(void)
 {
     assert(!wallpaper_updates && shell_tiles == (digamma_hd ? 0x1ffu : 0u) && !values[1] && volume == 100);
-    assert(!values[2] && !pictures);
+    classic_menu(0);
+    assert(!pictures);
     classic_event(C17_REFRESH);
-    classic_shelves(0);
+    classic_shelves(0, 0);
     classic_settings();
     classic_event(C17_SYS0);
     classic_event(C17_LIBRARY);
-    assert(values[0] == 5 && !values[1] && strstr(texts[5], "of 6"));
+    assert(values[0] == 5 && !values[1] && values[2] == GOLDEN_HOUR_DARK && strstr(texts[5], "of 6"));
     for (int row = 0; row < 5; ++row) {
         classic_event(C17_CART0 + row);
         assert(values[1] == 6 && !strncmp(texts[row], "> ", 2));
@@ -335,9 +382,9 @@ static void classic_flow(void)
     classic_event(C17_SYS1);
     classic_event(C17_LIBRARY);
     classic_event(C17_CART0);
-    assert(values[1] == 7 && strstr(texts[0], ".gbc"));
+    assert(values[1] == 7 && values[2] == GOLDEN_HOUR_DARK && strstr(texts[0], ".gbc"));
     classic_event(C17_PLAY);
-    assert(!values[1] && values[2] == 120);
+    assert(values[0] == 1 && !values[1] && values[2] == 120);
     capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
     pad_available = 1;
     advance(10);
@@ -412,11 +459,12 @@ static void classic_flow(void)
     advance(40);
     assert(audio_enabled && values[2] == unpainted + 36);
     classic_event(C17_LIBRARY); /* Circle returns to the selected GBC cartridge. */
-    assert(!audio_enabled && values[1] == 7 && !values[2] && requested == -1);
+    assert(!audio_enabled && values[0] == 1 && values[1] == 7 && values[2] == GOLDEN_HOUR_DARK && requested == -1);
     assert(!strncmp(texts[0], "> ", 2) && strstr(texts[0], ".gbc"));
     classic_event(C17_HOME);
+    classic_menu(GOLDEN_HOUR_DARK);
     assert(values[1] && strstr(texts[0], "Quick Resume"));
-    classic_shelves(2); /* GB and GBC each retain a selection. */
+    classic_shelves(2, GOLDEN_HOUR_DARK); /* GB and GBC each retain a selection. */
     if (digamma_hd) hd_skins();
     printf("Compat17%s navigation, settings, pad, skin readiness, tools and save states passed.\n",
            digamma_hd ? " HD (17 built-ins and two PNGs)" : "");
@@ -424,15 +472,19 @@ static void classic_flow(void)
 
 static void resume_classic(int from_upstream)
 {
+    int style = from_upstream ? VICE_PINK_DARK : GOLDEN_HOUR_DARK;
     assert(!wallpaper_updates && shell_tiles == (digamma_hd ? 0x1ffu : 0u));
-    assert(!values[2] && values[1] && strstr(texts[0], "Quick Resume"));
+    classic_menu(style);
+    assert(values[1] && strstr(texts[0], "Quick Resume"));
     assert(strstr(texts[0], ".gbc") && volume == (from_upstream ? 90u : 95u));
     const char *skin = digamma_hd ? (from_upstream ? "Rayquaza SP" : "Custom SP")
                                   : (from_upstream ? "Pocket Black" : "Atomic Pink");
     classic_event(C17_SETTINGS);
-    assert(!strcmp(texts[0], skin) && values[1] == 4 && !values[2]);
+    classic_menu(style);
+    assert(!strcmp(texts[0], skin) && values[1] == 4);
     assert(!strcmp(texts[4], from_upstream ? "Volume · 90%" : "Volume · 95%"));
     classic_event(C17_HOME);
+    classic_menu(style);
     assert(values[1] && strstr(texts[0], "Quick Resume") && strstr(texts[0], ".gbc"));
     capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
     skin_ready = shown = pad_available = 1;
@@ -452,6 +504,23 @@ static void resume_classic(int from_upstream)
     puts(from_upstream ? "Upstream saves resumed on compat17." : "Compat17 saved settings and resumed after restart.");
 }
 
+static void upstream_styles(void)
+{
+    unsigned before = wallpaper_updates;
+    assert(!values[6] && !strcmp(texts[7], style_labels[0]));
+    shell_tiles = 0;
+    for (int step = 1; step <= MENU_STYLES; ++step) {
+        app_event(EV_DIGAMMA_STYLE);
+        int style = step % MENU_STYLES;
+        assert(values[6] == style && !strcmp(texts[7], style_labels[style]));
+        assert(wallpaper_updates == before + step && !shell_tiles);
+        assert(strstr(texts[0], "Atomic Pink") && values[2] == 1);
+    }
+    app_event(PHONE_EV_LEFT | EV_DIGAMMA_STYLE);
+    assert(values[6] == VICE_PINK_DARK && !strcmp(texts[7], style_labels[VICE_PINK_DARK]));
+    assert(wallpaper_updates == before + MENU_STYLES + 1 && !shell_tiles);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 3);
@@ -460,6 +529,7 @@ int main(int argc, char **argv)
     digamma_classic = !strncmp(mode, "compat17", 8);
     digamma_hd = !strncmp(mode, "compat17-hd", 11);
     if (digamma_classic) values[2] = 120; /* A stale Play overlay must not cover the library. */
+    else values[6] = 2;
     app_init();
     if (digamma_classic) {
         if (!strcmp(mode, "compat17") || !strcmp(mode, "compat17-hd")) classic_flow();
@@ -469,6 +539,7 @@ int main(int argc, char **argv)
     assert(wallpaper_updates && shell_tiles == (1u << (PIC_WALLPAPER - PIC_SHELL0)) - 1);
     if (!strcmp(mode, "upstream-from-compat17") || !strcmp(mode, "upstream-from-compat17-hd")) {
         int hd_save = !strcmp(mode, "upstream-from-compat17-hd");
+        assert(values[6] == GOLDEN_HOUR_DARK);
         assert(values[1] && volume == 95 && strstr(texts[7], ".gbc"));
         capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD;
         shown = pad_available = 1;
@@ -482,7 +553,9 @@ int main(int argc, char **argv)
         advance(40);
         assert(audio_enabled && !values[6]);
         app_event(PHONE_EV_PAGE(0));
+        assert(values[6] == GOLDEN_HOUR_DARK);
         app_event(PHONE_EV_PAGE(8));
+        assert(values[6] == GOLDEN_HOUR_DARK && !strcmp(texts[7], style_labels[GOLDEN_HOUR_DARK]));
         assert(strstr(texts[0], hd_save ? "Custom SP" : "Pocket Black") && strstr(texts[8], "4x"));
         assert(values[2] == (hd_save ? 2 : 1));
         puts("Compat17 saves resumed on upstream.");
@@ -490,6 +563,7 @@ int main(int argc, char **argv)
     }
     if (argc == 3) {
         /* Cold start, after a separate process exits with a live game. */
+        assert(values[6] == VICE_PINK_DARK);
         assert(values[1] && volume == 90 && strstr(texts[7], "Quick Resume") && strstr(texts[7], ".gbc"));
         capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD;
         shown = pad_available = 1;
@@ -497,15 +571,17 @@ int main(int argc, char **argv)
         app_event(PHONE_EV_PAGE(1));
         advance(100);
         assert(pictures && audio_enabled && strstr(texts[0], ".gbc"));
-        assert(values[2] == 115 && ps5_state_exists(3));
+        assert(values[2] == 115 && !values[6] && ps5_state_exists(3));
         app_event(PHONE_EV_PAGE(0));
+        assert(values[6] == VICE_PINK_DARK);
         app_event(PHONE_EV_PAGE(8));
-        assert(strstr(texts[7], "Vice Pink Dark") && strstr(texts[8], "4x"));
+        assert(values[6] == VICE_PINK_DARK && !strcmp(texts[7], style_labels[VICE_PINK_DARK]));
+        assert(strstr(texts[8], "4x"));
         assert(strstr(texts[0], "Rayquaza SP") && values[2] == 2 && strstr(texts[9], "90%"));
         puts("Quick Resume and settings survived a process restart.");
         return 0;
     }
-    assert(!strcmp(texts[1], "1") && !values[1]);  // GBC shelf and no loaded game
+    assert(!values[6] && !strcmp(texts[1], "1") && !values[1]);  // GBC shelf and no loaded game
     app_event(PHONE_EV_PAGE(3));
     assert(values[0] == 1 && strstr(texts[0], ".gbc") && !strcmp(texts[7], "Game Boy Color"));
     app_event(EV_DIGAMMA_CART0);
@@ -636,8 +712,7 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(8));
     app_event(EV_DIGAMMA_AUDIO_ROUTE);
     assert(strstr(texts[6], "PS5") && !fruitymusic_enabled);
-    app_event(PHONE_EV_LEFT | EV_DIGAMMA_STYLE);
-    assert(strstr(texts[7], "Vice Pink Dark") && wallpaper_updates >= 2);
+    upstream_styles();
     app_event(PHONE_EV_LEFT | EV_DIGAMMA_VOLUME);
     assert(volume == 90 && values[5] == 90);
     app_event(EV_DIGAMMA_THEME);
@@ -651,10 +726,16 @@ int main(int argc, char **argv)
     app_event(EV_DIGAMMA_BUTTONS);
     app_event(EV_DIGAMMA_BUTTONS);
     assert(strstr(texts[3], "L1/R1"));
+    assert(values[6] == VICE_PINK_DARK && !strcmp(texts[7], style_labels[VICE_PINK_DARK]));
     app_event(PHONE_EV_PAGE(0));
+    assert(values[6] == VICE_PINK_DARK && strstr(texts[7], "Quick Resume"));
+    app_event(PHONE_EV_PAGE(3));
+    assert(values[6] == VICE_PINK_DARK && values[0] == 1 && !strcmp(texts[7], "Game Boy Color"));
+    app_event(PHONE_EV_PAGE(0));
+    assert(values[6] == VICE_PINK_DARK);
     app_event(PHONE_EV_PAGE(1));
     advance(50);
-    assert(values[2] == 115 && audio_enabled);
+    assert(values[2] == 115 && !values[6] && audio_enabled);
     buttons = edges = PHONE_PAD_L2;
     advance(94);
     assert(values[6] == 1 && strstr(texts[4], "L2") && strstr(texts[4], "L3 Start"));

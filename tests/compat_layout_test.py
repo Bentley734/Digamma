@@ -12,9 +12,9 @@ import sys
 import tempfile
 
 if __package__:
-    from .layout_test import check_skin_grid
+    from .layout_test import check_light_surface, check_skin_grid
 else:
-    from layout_test import check_skin_grid
+    from layout_test import check_light_surface, check_skin_grid
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,11 +98,11 @@ def main():
         counts = _binding_limit(tree)
         assert max(counts.values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.7"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.8"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
-        options = ["THEME", "SCALING", "OUTPUT", "BUTTONS", "SPEED", "VOLUME", "AUDIO", "AUDIO_ROUTE"]
+        options = ["STYLE", "THEME", "SCALING", "OUTPUT", "BUTTONS", "SPEED", "VOLUME", "AUDIO", "AUDIO_ROUTE"]
         assert re.findall(r"EV_DIGAMMA_(\w+)", header) == [
             *(f"SYS{i}" for i in range(6)), "REFRESH", "PREV", "NEXT",
             *(f"CART{i}" for i in range(5)), *options]
@@ -167,7 +167,11 @@ def main():
                 assert values(kid(tile, "SpecializedLayoutParams"), "Stretch") == ["FILL"]
 
         grid, canvas = widget("GRD_Content"), widget("GameplayCanvas")
-        assert kids(kid(grid, "Children"), "Item")[-1] is canvas
+        wallpaper = widget("MenuWallpaper")
+        layers = kids(kid(grid, "Children"), "Item")
+        assert layers[-1] is canvas and layers[layers.index(widget("RECT_Background")) + 1] is wallpaper
+        assert attribute(kid(wallpaper, "DependencyLayoutParams"), "rowSpan") == 2
+        assert not values(wallpaper, "TiledTextureId")
         assert attribute(kid(canvas, "DependencyLayoutParams"), "rowSpan") == 2
         # The canvas itself must contain no opaque content or global Alpha.
         assert attribute(canvas, "Visible", True) and not kids(canvas, "BindingSet")
@@ -194,12 +198,36 @@ def main():
 
         home, library, settings = (widget(f"SV_Options_P{i}") for i in (0, 2, 3))
         systems = ("Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis")
+        styles = ("iPhone", "iPhone Dark", "Liquid Glass", "Liquid Glass Dark",
+                  "Golden Hour", "Vice Pink", "Golden Hour Dark", "Vice Pink Dark")
+        backgrounds = {f"Style{i}" for i in range(8)}
+        assert visible(wallpaper, {}) & backgrounds == {"Style0"}
+        style_button = widget("BTN_DIGAMMA_STYLE_P3")
+        for i, title in enumerate(styles):
+            # The SDK reads UTF-8 label bytes as Latin-1 strings.
+            label = named([style_button], f"StyleName{i}")
+            assert text(kid(label, "RawText")).encode("latin1").decode() == f"Menu style · {title}"
+            for page in (0, 2, 3):
+                shown = visible(wallpaper, {ui.PAGE(): page, ui.INT(2): i})
+                assert shown & backgrounds == {f"Style{i}"}
+                assert ("CoastPalms" in shown) == (i >= 4)
+            for notice in (0, 1):
+                # The caption and the alert share INT(0) on Home and Settings.
+                state = {ui.INT(0): i + 8 * notice}
+                assert ("LibraryNotice" in visible(home, {**state, ui.PAGE(): 0})) == bool(notice)
+                shown = visible(settings, {**state, ui.PAGE(): 3})
+                assert ("SettingsNotice" in shown) == bool(notice)
+                assert {n for n in shown if n.startswith("StyleName")} == {f"StyleName{i}"}
         for page in range(4):
             # A page change and a mode update may arrive in either order.
             # Include all-zero app fields and a stale, acknowledged skin.
             for mode in (0, 119, 120, 133, 169, 171, 193):
-                state = {ui.PAGE(): page, ui.INT(0): int(bool(mode)), ui.INT(1): 2 if mode else 0, ui.INT(2): mode}
+                flag = int(bool(mode))
+                state = {ui.PAGE(): page, ui.INT(0): 8 * flag if page in (0, 3) else flag,
+                         ui.INT(1): 2 if mode else 0, ui.INT(2): mode}
                 shown = visible(grid, state)
+                if mode >= 120:
+                    assert visible(wallpaper, state) == {"MenuWallpaper"}
                 assert ("SV_Options_P0" in shown) == (page == 0)
                 assert ("SV_Options_P2" in shown) == (page == 2)
                 assert ("SV_Options_P3" in shown) == ("SettingsHeading" in shown) == (page == 3)
@@ -215,7 +243,8 @@ def main():
                         assert all(f"BTN_DIGAMMA_{event}_P3" in shown for event in options)
 
         assert values(widget("LibraryActions_P0"), "HashParameter") == ["PAGE_3", "DIGAMMA_REFRESH"]
-        assert values(widget("OpenSettings_P0"), "RawText") == ["Settings"]
+        assert values(widget("OpenSettings_P0"), "RawText") == ["Settings", "Settings"]
+        check_light_surface(widget("OpenSettings_P0"), "LightTile", visible, ui.INT(0), packed=True)
         assert "adjust" not in values(home, "Name")
         caption(home, "ResumeTitle", 0)
         caption(home, "LibraryNoticeText", 5)
@@ -223,7 +252,9 @@ def main():
         for i, title in enumerate(systems):
             tile = widget(f"System{i}_P0")
             assert values(tile, "HashParameter") == [f"DIGAMMA_SYS{i}", "PAGE_2"]
-            assert values(tile, "RawText") == values(widget(f"SystemTitle{i}"), "RawText") == [title]
+            assert values(tile, "RawText") == [title, title]
+            assert values(widget(f"SystemTitle{i}"), "RawText") == [title]
+            check_light_surface(tile, "LightTile", visible, ui.INT(0), packed=True)
             for selected in (False, True):
                 shown = visible(library, {ui.PAGE(): 2, ui.INT(1): i + 6 * selected})
                 assert {n for n in shown if n.startswith("SystemTitle")} == {f"SystemTitle{i}"}
@@ -239,6 +270,8 @@ def main():
             button = widget(f"BTN_{event}_P3")
             if key in slots:
                 caption(button, "SettingValue", slots[key])
+            if key != "STYLE":
+                check_light_surface(button, "LightSetting", visible, ui.INT(0), packed=True)
             assert values(button, "HashParameter") == [event, event]
             # A focusable outside a navigable group can be skipped by the D-pad.
             group = widget(f"Nav_{event}_P3")
@@ -256,7 +289,7 @@ def main():
                 f"DIGAMMA_SPEED_{state // 4}", f"DIGAMMA_AUDIO_{(state // 2) % 2}",
                 f"DIGAMMA_AUDIO_ROUTE_{state % 2}"}
         for flag in (0, 1):
-            shown = visible(home, {ui.PAGE(): 0, ui.INT(0): flag, ui.INT(1): flag})
+            shown = visible(home, {ui.PAGE(): 0, ui.INT(0): 8 * flag, ui.INT(1): flag})
             assert ("ResumeGame_P0" in shown) == ("LibraryNotice" in shown) == bool(flag)
         caption(library, "CartridgeRange", 5)
         carts = [f"DIGAMMA_CART{i}" for i in range(5)]
@@ -264,7 +297,9 @@ def main():
             "DIGAMMA_PREV", "DIGAMMA_NEXT", "DIGAMMA_REFRESH", *carts, "PAGE_1",
         ]
         for i, event in enumerate(carts):
-            caption(widget(f"BTN_{event}_P2"), "CartridgeName", i)
+            button = widget(f"BTN_{event}_P2")
+            caption(button, "CartridgeName", i)
+            check_light_surface(button, "LightCartridge", visible, ui.INT(2))
         for count in range(6):
             shown = visible(library, {ui.PAGE(): 2, ui.INT(0): count})
             assert [ev for ev in carts if f"BTN_{ev}_P2" in shown] == carts[:count]

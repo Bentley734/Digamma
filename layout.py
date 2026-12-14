@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
 from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, text
 
+from ps5_menu import badge, menu_button, menu_chrome, surface
 from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, skin_layer, skin_pieces, write_art
 from ps5_wallpaper import wallpaper
 
@@ -53,14 +54,15 @@ def row(name, *children, gap=12):
 
 
 def page_tile(name, page, width, height, children, *, primary=False, highlighted=True):
+    face = ([ui.rect("TileSurface", ACCENT, radius=14, alpha=94), *children] if primary else
+            surface("Tile", children, ui.INT(6)))
+    if name.startswith("System"):
+        face.append(badge(int(name[6:])))
     return ui.panel(
         name,
         [ui.rect(f"{name}Focus", style="WIDGET_FOCUS_ADORNMENT", radius=18,
                  binding=ui.focus_binding() if highlighted else None),
-         ui.panel("TileInterior", [
-             ui.rect("TileSurface", ACCENT if primary else BLACK, radius=14, alpha=94 if primary else 79),
-             *children,
-         ], ui.FILL(m=(6, 6, 6, 6)))],
+         ui.panel("TileInterior", face, ui.FILL(m=(6, 6, 6, 6)))],
         ui.LP(width, height), ui.page_link(page),
     )
 
@@ -167,6 +169,7 @@ class DigammaLayout(App):
             element for element in children
             if not find([element], lambda node: node[1] == "Name" and text(node) == "GameplayPlaceholder")
         ]
+        menu_chrome(tree)
         canvas = gameplay_canvas()
         canvas[3].insert(2, copy.deepcopy(kid(named(tree, "RECT_Background"), "DependencyLayoutParams")))
         backdrop = ui.image("MenuWallpaper", sky, ui.FILL(), fill=True)
@@ -178,9 +181,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.7",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.8",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Restore full-resolution skins and cover seams behind the original artwork",
+    changes="Bring eight PC menu styles to compat17 and refresh all PS5 menus",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 
@@ -201,9 +204,9 @@ def section_title(name, title, slot=None):
 def system_tile(index):
     title, count_slot = SYSTEMS[index]
     return page_tile(f"System{index}", FIRST_LIBRARY_PAGE + index, 375, 131, [
-        ui.label("SystemName", title, lp=ui.LP(331, 50, m=(22, 14, 0, 0)), color=INK,
+        ui.label("SystemName", title, lp=ui.LP(262, 50, ha="HALIGN_LEFT", m=(84, 11, 0, 0)), color=INK,
                  size=36, halign="LEFT", fit=True),
-        ui.label("CartridgeCount", "0", lp=ui.LP(152, 49, m=(22, 66, 0, 0)), color=ACCENT,
+        ui.label("CartridgeCount", "0", lp=ui.LP(248, 49, ha="HALIGN_LEFT", m=(84, 60, 0, 0)), color=ACCENT,
                  size=35, halign="LEFT", binding=ui.bind_text(ui.TEXT(count_slot))),
     ])
 
@@ -221,10 +224,11 @@ def setting(event, title, slot):
     button = ui.panel("BTN_" + event, [
         ui.rect("SettingFocus", style="WIDGET_FOCUS_ADORNMENT", radius=22,
                 binding=ui.focus_binding()),
-        ui.rect("SettingBody", BLACK, radius=16, alpha=84, lp=ui.FILL(m=(6, 6, 6, 6))),
-        ui.label("SettingValue", title, lp=ui.CENTER(WIDTH - 104, 59), color=INK, size=34,
-                 halign="LEFT", fit=True, binding=ui.bind_text(ui.TEXT(slot))),
-        line("StepArrow", "›", size=40, align="RIGHT", width=WIDTH - 58, height=62),
+        ui.panel("SettingBody", surface("Setting", [
+            ui.label("SettingValue", title, lp=ui.CENTER(WIDTH - 104, 59), color=INK, size=34,
+                     halign="LEFT", fit=True, binding=ui.bind_text(ui.TEXT(slot))),
+            line("StepArrow", "›", size=40, align="RIGHT", width=WIDTH - 58, height=62),
+        ], ui.INT(6)), ui.FILL(m=(6, 6, 6, 6))),
     ], ui.LP(WIDTH, 84, ha="HALIGN_CENTER"),
         [ui.focusable(), ui.selectable(ui.event(event)), ui.adjustable(event)])
     return settings_row(event, button)
@@ -276,10 +280,10 @@ def library_home():
 def settings_page():
     preview = ui.panel("SkinPreview", [
         ui.rect("PreviewBody", BLACK, radius=22, alpha=85),
-        ui.label("PreviewTitle", "Gameplay skin", lp=ui.LP(448, 65, m=(32, 30, 0, 0)),
+        ui.label("PreviewTitle", "Gameplay skin", lp=ui.LP(448, 65, ha="HALIGN_LEFT", m=(32, 30, 0, 0)),
                  color=INK, size=36, halign="LEFT"),
         ui.label("PreviewDetail", "Left or right to change. Add PNGs to the skins folder.",
-                 lp=ui.LP(475, 129, m=(32, 94, 0, 0)), color=MUTED, size=29, wrap=True, halign="LEFT"),
+                 lp=ui.LP(475, 129, ha="HALIGN_LEFT", m=(32, 94, 0, 0)), color=MUTED, size=29, wrap=True, halign="LEFT"),
         *shell_images(preview=True),
     ], ui.LP(WIDTH, 272, ha="HALIGN_CENTER"))
     return ui.stack("SettingsPage", [
@@ -297,10 +301,9 @@ def settings_page():
 
 
 def cartridge(index):
-    item = ui.button(
-        f"DIGAMMA_CART{index}", "", WIDTH, 93, radius=18,
-        content=line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT"),
-    )
+    labels = [line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT")]
+    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 93,
+                       ui.panel("CartridgeBody", surface("Cartridge", labels, ui.INT(6)), ui.FILL()))
     return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
 
 

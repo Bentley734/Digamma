@@ -16,6 +16,23 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_light_surface(button, name, visible, field, *, packed=False):
+    """Light cards keep the same labels and bindings on a single focus target."""
+    from phonekit.game import find, kid, kids, named, text
+
+    panel = named([button], name)
+    labels = find([button], lambda node: node[1] == "Item" and kids(node, "RawText")
+                  and not text(kid(node, "Name")).startswith("Light"))
+    assert labels and not kids(panel, "BehaviorSet")
+    for label in labels:
+        copy = named([panel], "Light" + text(kid(label, "Name")))
+        assert text(kid(copy, "RawText")) == text(kid(label, "RawText"))
+        assert kids(copy, "BindingSet") == kids(label, "BindingSet")
+    for value in range(16 if packed else 8):
+        shown = visible(button, {field: value})
+        assert (name in shown) == (value % 8 in (0, 4)), (text(kid(button, "Name")), value)
+
+
 def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview=False):
     """The original tiles stay at native positions. Only their backing images overlap."""
     import numpy as np
@@ -94,6 +111,7 @@ def main():
     sdk = parser.parse_args().fruitbasket.resolve()
     sys.path.insert(0, str(sdk / "sdk/layout"))
     from phonekit import picture, ui
+    from phonekit.app import _binding_limit
     from phonekit.game import find, kid, kids, named, text
     from phonekit.rbftree import parse
 
@@ -160,8 +178,9 @@ def main():
         subprocess.run([sys.executable, ROOT / "layout.py", target], check=True,
                        env={**os.environ, "FRUITBASKET": str(sdk)})
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
+        assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.7"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.8"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
@@ -284,10 +303,12 @@ def main():
         assert values(home, "HashParameter") == [*(f"PAGE_{n}" for n in range(1, 9)), "DIGAMMA_REFRESH"]
         assert values(widget("ResumeGame_P0"), "RawText") == ["Quick Resume"]
         assert values(widget("OpenSettings_P0"), "HashParameter") == ["PAGE_8"]
+        check_light_surface(widget("OpenSettings_P0"), "LightTile", visible, ui.INT(6))
         for i, slot in enumerate((0, 1, 2, 3, 4, 6)):
             tile = widget(f"System{i}_P0")
             assert values(tile, "HashParameter") == [f"PAGE_{i+2}"]
             caption(tile, "CartridgeCount", slot)
+            check_light_surface(tile, "LightTile", visible, ui.INT(6))
         for enabled in (0, 1):
             assert ("ResumeGame_P0" in visible(home, {ui.PAGE(): 0, ui.INT(1): enabled})) == bool(enabled)
             assert ("StartGame_P2" in visible(library, {ui.PAGE(): 2, ui.INT(1): enabled})) == bool(enabled)
@@ -301,7 +322,9 @@ def main():
         actions = ["PREV", "NEXT", "REFRESH", *carts]
         assert values(library, "HashParameter") == [*(f"DIGAMMA_{event}" for event in actions), "PAGE_1"]
         for i, event in enumerate(carts):
-            caption(widget(f"BTN_DIGAMMA_{event}_P2"), "CartridgeName", i)
+            button = widget(f"BTN_DIGAMMA_{event}_P2")
+            caption(button, "CartridgeName", i)
+            check_light_surface(button, "LightCartridge", visible, ui.INT(6))
         for count in range(6):
             shown = visible(library, {ui.PAGE(): 2, ui.INT(0): count})
             expected = {f"BTN_DIGAMMA_{event}_P2" for event in carts[:count]}
@@ -319,6 +342,8 @@ def main():
             volume = event == "VOLUME"
             button = widget("BTN_Volume_P8" if volume else f"BTN_DIGAMMA_{event}_P8")
             caption(button, "TXT_Volume" if volume else "SettingValue", slot)
+            if not volume:
+                check_light_surface(button, "LightSetting", visible, ui.INT(6))
             # A focusable outside a navigable group can be skipped by the D-pad.
             group = widget(f"Nav_DIGAMMA_{event}_P8")
             assert kids(kid(group, "Children"), "Item") == [button]
