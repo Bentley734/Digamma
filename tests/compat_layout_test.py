@@ -1,4 +1,4 @@
-"""Build and inspect both compat17 layouts, including boot and page transitions."""
+"""Build and inspect all three compat17 layouts, including boot and page transitions."""
 
 import argparse
 import json
@@ -25,11 +25,13 @@ def main():
     parser.add_argument("--fruitbasket", type=Path, default=ROOT / "vendor/fruitbasket_compat17",
                         help="Use a full compat17 checkout to check host.c as well")
     sdk = parser.parse_args().fruitbasket.resolve()
+    sys.path.insert(0, str(ROOT))
     sys.path.insert(0, str(sdk / "sdk/layout"))
     from phonekit import picture, ui
     from phonekit.app import _binding_limit, _unique_focusables
     from phonekit.game import find, kid, kids, named, text
     from phonekit.rbftree import parse
+    from ps5_wallpaper import wallpaper as make_wallpaper
 
     def attribute(node, name, default=None):
         for item in node[3]:
@@ -76,7 +78,7 @@ def main():
                     names = kids(convert[0], "Operator")
                     comparison = text(names[0]) if names else None
                     compare = {None: operator.eq, "GREATER_EQUAL": operator.ge,
-                               "LESS_EQUAL": operator.le}[comparison]
+                               "LESS_EQUAL": operator.le, "NOT_EQUAL": operator.ne}[comparison]
                     shown = compare(value, attribute(kid(convert[0], "TargetValue"), "value"))
                 elif prop == "Alpha":
                     mapping = {
@@ -89,16 +91,22 @@ def main():
         return {name}.union(*(visible(child, state) for scope in kids(node, "Children")
                              for child in kids(scope, "Item")))
 
-    def check(target, hd):
+    def check(target, hd, dedicated=False):
         args = ["--hd"] if hd else []
+        if dedicated:
+            args.append("--wallpaper")
         subprocess.run([sys.executable, ROOT / "compat_layout.py", target, *args], check=True,
                        env={**os.environ, "FRUITBASKET": str(sdk)})
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         _unique_focusables(tree, 0)
         counts = _binding_limit(tree)
         assert max(counts.values()) <= 32
+        # The v0.4.8 HD screen had 1,099 widgets. Prevent large native
+        # wallpaper subtrees from pushing gameplay behind hundreds of nodes.
+        widgets = find(tree, lambda n: n[1] == "Item" and kids(n, "LayoutParams"))
+        assert len(widgets) <= (500 if dedicated else 625), len(widgets)
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.8"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.9"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
@@ -120,7 +128,10 @@ def main():
         pixels = re.search(r"PIC0\[65536\] = \{([\d,]+)\};", pictures)
         assert pixels and bytes(map(int, pixels[1].split(","))) == launcher
         table = next(line for line in pictures.splitlines() if "APP_PICS[" in line)
-        assert f"APP_PICS[{10 if hd else 5}]" in table
+        count = 11 if dedicated else (10 if hd else 5)
+        assert f"APP_PICS[{count}]" in table and f"#define APP_NPICS {count}\n" in pictures
+        assert ("#define PIC_WALLPAPER 10 " in header) == dedicated
+        assert ("0x9a0d8118de0ecb57ull" in table) == dedicated
 
         def widget(name):
             return named(tree, name)
@@ -168,10 +179,39 @@ def main():
 
         grid, canvas = widget("GRD_Content"), widget("GameplayCanvas")
         wallpaper = widget("MenuWallpaper")
-        layers = kids(kid(grid, "Children"), "Item")
-        assert layers[-1] is canvas and layers[layers.index(widget("RECT_Background")) + 1] is wallpaper
+        content = kids(kid(grid, "Children"), "Item")
+        cover = widget("MenuCover")
+        start = content.index(widget("RECT_Background")) + 1
+        assert content[start:start + 3] == [canvas, cover, wallpaper]
+        assert content.index(widget("RECT_Header")) > content.index(wallpaper) + int(dedicated)
+        assert content.index(widget("TXT_Header")) > content.index(wallpaper) + int(dedicated)
+        assert kid(cover, "LayoutParams") == ui.FILL()
+        assert attribute(kid(cover, "DependencyLayoutParams"), "rowSpan") == 2
+        assert text(kid(cover, "Color")) == "COLOR_PURE_BLACK" and attribute(cover, "Alpha", 100) == 100
+        assert visible(cover, {}) == {"MenuCover"}
         assert attribute(kid(wallpaper, "DependencyLayoutParams"), "rowSpan") == 2
         assert not values(wallpaper, "TiledTextureId")
+        if dedicated:
+            image = widget("MenuWallpaperHD")
+            assert content[content.index(wallpaper) + 1] is image
+            assert kid(image, "DependencyLayoutParams") == kid(wallpaper, "DependencyLayoutParams")
+            assert kid(image, "LayoutParams") == ui.FILL()
+            assert values(kid(image, "SpecializedLayoutParams"), "Stretch") == ["FILL"]
+            assert texture(image) == "vehicle_underglow" and picture.key(texture(image)) == 0x9a0d8118de0ecb57
+            assert table.endswith("{0x9a0d8118de0ecb57ull, 128, 128, 0x62, 16384, PIC10}};")
+            pixels = re.search(r"PIC10\[16384\] = \{([\d,]+)\};", pictures)
+            assert pixels and bytes(map(int, pixels[1].split(","))) == picture.bc7(
+                picture.load_rgba(make_wallpaper(0), 128, 128))
+            assert attribute(image, "Visible", True) and attribute(image, "Alpha") == 0
+            assert values(image, "Path") == ["Alpha", ui.INT(2)]
+            converter = kid(kid(kid(kid(image, "BindingSet"), "LinkRequests"), "Item"), "Converter")
+            assert attribute(converter, "Default") == 0
+            assert {int(attribute(item, "key")): attribute(item, "value")
+                    for item in kids(kid(converter, "Dictionary"), "Item")} == {i: 100 for i in range(8, 16)}
+            assert not visible(image, {})
+        else:
+            assert "MenuWallpaperHD" not in values(grid, "Name")
+            assert "PIC_WALLPAPER" not in header
         assert attribute(kid(canvas, "DependencyLayoutParams"), "rowSpan") == 2
         # The canvas itself must contain no opaque content or global Alpha.
         assert attribute(canvas, "Visible", True) and not kids(canvas, "BindingSet")
@@ -184,9 +224,15 @@ def main():
         textures = widget("GameplayTextures")
         assert attribute(textures, "Visible", True) and attribute(textures, "Alpha") == 0
         for layer in kids(kid(textures, "Children"), "Item"):
+            if text(kid(layer, "Name")) == "WaitingForSkin":
+                assert hd and attribute(layer, "Alpha", 100) == 100
+                continue
             assert attribute(layer, "Alpha") == 0 and attribute(layer, "Visible", True)
-            assert values(layer, "Path") == ["Alpha", ui.INT(2)]
-            if text(kid(layer, "Name")).startswith("DeckShell"):
+            deck = text(kid(layer, "Name")).startswith("DeckShell")
+            assert values(layer, "Path") == ["Alpha", ui.INT(2)] + (["Visible", ui.INT(1)] if hd and deck else [])
+            if deck:
+                if hd:
+                    assert geometry(layer) == (0, 0, 864, 1536)
                 for tile in kids(kid(layer, "Children"), "Item"):
                     assert texture(tile) and attribute(tile, "Visible", True)
             else:
@@ -208,9 +254,15 @@ def main():
             label = named([style_button], f"StyleName{i}")
             assert text(kid(label, "RawText")).encode("latin1").decode() == f"Menu style · {title}"
             for page in (0, 2, 3):
-                shown = visible(wallpaper, {ui.PAGE(): page, ui.INT(2): i})
+                state = {ui.PAGE(): page, ui.INT(2): i}
+                shown = visible(wallpaper, state)
                 assert shown & backgrounds == {f"Style{i}"}
-                assert ("CoastPalms" in shown) == (i >= 4)
+                assert ("CoastPalms" in shown) == (i >= 4 and not dedicated)
+                if dedicated:
+                    assert not visible(image, state)
+                    state[ui.INT(2)] = i + 8
+                    assert visible(image, state) == {"MenuWallpaperHD"}
+                    assert visible(wallpaper, state) == {"MenuWallpaper"}
             for notice in (0, 1):
                 # The caption and the alert share INT(0) on Home and Settings.
                 state = {ui.INT(0): i + 8 * notice}
@@ -221,13 +273,16 @@ def main():
         for page in range(4):
             # A page change and a mode update may arrive in either order.
             # Include all-zero app fields and a stale, acknowledged skin.
-            for mode in (0, 119, 120, 133, 169, 171, 193):
+            for mode in (0, 16, 119, 120, 133, 169, 171, 193):
                 flag = int(bool(mode))
                 state = {ui.PAGE(): page, ui.INT(0): 8 * flag if page in (0, 3) else flag,
                          ui.INT(1): 2 if mode else 0, ui.INT(2): mode}
                 shown = visible(grid, state)
-                if mode >= 120:
+                for item in ("MenuCover", "RECT_Header", "TXT_Header"):
+                    assert (item in shown) == (page != 1), (item, page, mode)
+                if mode >= 16:
                     assert visible(wallpaper, state) == {"MenuWallpaper"}
+                    assert "MenuWallpaperHD" not in shown
                 assert ("SV_Options_P0" in shown) == (page == 0)
                 assert ("SV_Options_P2" in shown) == (page == 2)
                 assert ("SV_Options_P3" in shown) == ("SettingsHeading" in shown) == (page == 3)
@@ -299,7 +354,7 @@ def main():
         for i, event in enumerate(carts):
             button = widget(f"BTN_{event}_P2")
             caption(button, "CartridgeName", i)
-            check_light_surface(button, "LightCartridge", visible, ui.INT(2))
+            check_light_surface(button, "LightCartridge", visible, ui.INT(2), packed=dedicated)
         for count in range(6):
             shown = visible(library, {ui.PAGE(): 2, ui.INT(0): count})
             assert [ev for ev in carts if f"BTN_{ev}_P2" in shown] == carts[:count]
@@ -330,10 +385,21 @@ def main():
                 assert layers(mode + 36) == decks[theme] | {frame}
         for overlay in (0, 1, 2):
             for notice in (0, 1):
-                shown = visible(canvas, {ui.PAGE(): 1, ui.INT(0): notice, ui.INT(1): overlay, ui.INT(2): 169})
-                assert ("ControllerOverlay" in shown) == (overlay == 1)
-                assert ("GameTools" in shown) == (overlay == 2)
-                assert ("GameplayMessage" in shown) == bool(notice)
+                for base, mode in ([(12, 169), (-3, 171), (0, 137)] if hd else [(0, 169)]):
+                    state = {ui.PAGE(): 1, ui.INT(0): notice, ui.INT(1): base + overlay, ui.INT(2): mode}
+                    shown = visible(canvas, state)
+                    assert ("ControllerOverlay" in shown) == (overlay == 1)
+                    assert ("GameTools" in shown) == (overlay == 2)
+                    assert ("GameplayMessage" in shown) == bool(notice)
+                    if hd:
+                        assert ("WaitingForSkin" in shown) == (base == 0)
+                        assert ("DeckShell0_" in shown) == (base == 12)
+                        assert ("DeckShell1_" in shown) == (base == -3)
+                        # Force a stale mode for the opposite shape. Neither
+                        # geometry may be drawn across this transition.
+                        if base:
+                            state[ui.INT(2)] = 171 if base == 12 else 169
+                            assert not (visible(canvas, state) & (decks[0] | decks[1]))
         for name, slot in (("CartridgeTitle", 0), ("ControlRow1", 3), ("ControlRow2", 4), ("AudioShortcut", 2),
                            ("ToolsGame", 0), ("ToolValue", 1), ("ToolName", 2), ("ToolActions", 3),
                            ("ToolNavigation", 4), ("GameplayMessageText", 5)):
@@ -341,10 +407,14 @@ def main():
         return header.split("#define PIC_DISPLAY")[0]
 
     with tempfile.TemporaryDirectory() as output:
+        invalid = subprocess.run([sys.executable, ROOT / "compat_layout.py", output, "--wallpaper"],
+                                 env={**os.environ, "FRUITBASKET": str(sdk)}, capture_output=True, text=True)
+        assert invalid.returncode == 2 and "--wallpaper requires --hd" in invalid.stderr
         classic = check(Path(output) / "classic", False)
         hd = check(Path(output) / "hd", True)
-        assert classic == hd
-    print("Compat17 classic and HD layouts passed boot, registration, navigation, tools and gameplay checks.")
+        dedicated = check(Path(output) / "hd_wallpaper", True, dedicated=True)
+        assert classic == hd == dedicated
+    print("Compat17 classic, HD and HD wallpaper layouts passed boot, registration, navigation and gameplay checks.")
 
 
 if __name__ == "__main__":

@@ -39,7 +39,8 @@ def main():
         run(player, scratch, "restart")
         run(player, scratch, "compat17-from-upstream")
         run(player, scratch, "compat17-hd-from-upstream")
-    for host in ("compat17", "compat17-hd"):
+        run(player, scratch, "compat17-hdw-from-upstream")
+    for host in ("compat17", "compat17-hd", "compat17-hdw"):
         with TemporaryDirectory(dir=out) as scratch:
             cabinet = Path(shutil.copytree(roms, Path(scratch) / "roms"))
             demo = next((cabinet / "GB").glob("*.gb"))

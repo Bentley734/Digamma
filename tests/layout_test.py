@@ -48,7 +48,8 @@ def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview
     left, offset, divisor = (564, 8, 6) if preview else (0, 0, 1)
     deck = "Deck" + prefix
     group = widget(deck)
-    link = kid(kid(kid(group, "BindingSet"), "LinkRequests"), "Item")
+    links = kids(kid(kid(group, "BindingSet"), "LinkRequests"), "Item")
+    link, = (item for item in links if text(kid(kid(item, "MemberPath"), "Path")) == "Alpha")
     assert text(kid(kid(link, "MemberPath"), "Path")) == "Alpha"
     assert text(kid(kid(link, "BindingSetup"), "Path")) == ui.INT(2)
     order = [text(kid(node, "Name")) for node in kids(kid(group, "Children"), "Item")]
@@ -180,7 +181,7 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.8"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.9"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header

@@ -1,9 +1,9 @@
-/* One app and three SDK clients. Include after the upstream phone.h and proto.h.
+/* One app and four SDK clients. Include after the upstream phone.h and proto.h.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 
 #ifdef DIGAMMA_DUAL
-extern int digamma_classic, digamma_hd;
+extern int digamma_classic, digamma_hd, digamma_hd_wallpaper;
 
 /* Each compat17 client owns its own registration and controller state. */
 #define DECLARE_COMPAT_CLIENT(prefix) \
@@ -20,9 +20,11 @@ extern int digamma_classic, digamma_hd;
     int prefix##_digamma_skin_ready(void)
 DECLARE_COMPAT_CLIENT(classic);
 DECLARE_COMPAT_CLIENT(hd);
+DECLARE_COMPAT_CLIENT(hdw);
+int hdw_digamma_wallpaper_ready(void);
 #undef DECLARE_COMPAT_CLIENT
 
-#define DIGAMMA_COMPAT(fn) (digamma_hd ? hd_##fn : classic_##fn)
+#define DIGAMMA_COMPAT(fn) (digamma_hd_wallpaper ? hdw_##fn : digamma_hd ? hd_##fn : classic_##fn)
 
 static inline uint16_t digamma_classic_buttons(uint16_t raw)
 {
@@ -84,5 +86,7 @@ static inline void digamma_phone_text(int i, const char *text)
 #else
 #define digamma_classic 0
 #define digamma_hd 0
+#define digamma_hd_wallpaper 0
+#define hdw_digamma_wallpaper_ready() 0
 #define classic_digamma_skin_ready() 0
 #endif

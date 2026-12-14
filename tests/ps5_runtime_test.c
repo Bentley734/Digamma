@@ -38,9 +38,10 @@ static char *read_version(char *line, int size, FILE *file)
 #undef fgets
 #undef fopen
 
-int digamma_modern_main(void) { assert(!digamma_classic && !digamma_hd); ++started; return 29; }
-int digamma_classic_main(void) { assert(digamma_classic && !digamma_hd); ++started; return 17; }
-int digamma_hd_main(void) { assert(digamma_classic && digamma_hd); ++started; return 117; }
+int digamma_modern_main(void) { assert(!digamma_classic && !digamma_hd && !digamma_hd_wallpaper); ++started; return 29; }
+int digamma_classic_main(void) { assert(digamma_classic && !digamma_hd && !digamma_hd_wallpaper); ++started; return 17; }
+int digamma_hd_main(void) { assert(digamma_classic && digamma_hd && !digamma_hd_wallpaper); ++started; return 117; }
+int digamma_hdw_main(void) { assert(digamma_classic && digamma_hd && digamma_hd_wallpaper); ++started; return 217; }
 
 static void check_start(const char *line, int delay, int expected, int waits)
 {
@@ -50,7 +51,7 @@ static void check_start(const char *line, int delay, int expected, int waits)
     assert(start_client() == expected && started == 1 && wait_count == waits);
 }
 
-static int supported, shown, extended, fresh, calls;
+static int supported, shown, extended, fresh, calls, painted;
 static uint16_t raw, pressed;
 const char *phone_dir(void) { return "upstream"; }
 double phone_now(void) { return 29; }
@@ -108,13 +109,34 @@ int hd_picture(int i, const void *data, uint32_t size)
     assert(i == 9 && data && size == 16384);
     return 117;
 }
-int hd_digamma_skin_ready(void) { return shown; }
-int hd_video_supported(void) { assert(digamma_hd); return supported; }
-int hd_video_visible(void) { assert(digamma_hd); return shown; }
-int hd_pad_extended(void) { assert(digamma_hd); return extended; }
+int hd_digamma_skin_ready(void) { assert(!digamma_hd_wallpaper); return shown; }
+int hd_video_supported(void) { assert(digamma_hd && !digamma_hd_wallpaper); return supported; }
+int hd_video_visible(void) { assert(digamma_hd && !digamma_hd_wallpaper); return shown; }
+int hd_pad_extended(void) { assert(digamma_hd && !digamma_hd_wallpaper); return extended; }
 int hd_pad_state_extended(uint16_t *held, uint16_t *edges)
 {
-    assert(digamma_hd);
+    assert(digamma_hd && !digamma_hd_wallpaper);
+    return read_pad(held, edges);
+}
+
+const char *hdw_dir(void) { return "compat17-hdw"; }
+double hdw_now(void) { return 217; }
+void hdw_log(const char *fmt, ...) { assert(!strcmp(fmt, "hdw")); ++calls; }
+void hdw_int(int i, int32_t value) { assert(i == 2 && value == 15); ++calls; }
+void hdw_text(int i, const char *s) { assert(i == 5 && !strcmp(s, "hdw")); ++calls; }
+int hdw_picture(int i, const void *data, uint32_t size)
+{
+    assert(i == 10 && data && size == 16384);
+    return 217;
+}
+int hdw_digamma_skin_ready(void) { assert(digamma_hd_wallpaper); return shown; }
+int hdw_digamma_wallpaper_ready(void) { assert(digamma_hd_wallpaper); return painted; }
+int hdw_video_supported(void) { assert(digamma_hd_wallpaper); return supported; }
+int hdw_video_visible(void) { assert(digamma_hd_wallpaper); return shown; }
+int hdw_pad_extended(void) { assert(digamma_hd_wallpaper); return extended; }
+int hdw_pad_state_extended(uint16_t *held, uint16_t *edges)
+{
+    assert(digamma_hd_wallpaper);
     return read_pad(held, edges);
 }
 
@@ -204,6 +226,43 @@ int main(void)
     phone_log("hd");
     assert(calls == 10);
     check_buttons();
+
+    /* Only an explicit capability on the live HD host permits slot 10. */
+    check_start("0.2.9 hot digamma-wallpaper\n", 0, 29, 0);
+    check_start("0.1-compat17-live digamma-wallpaper\n", 0, 17, 0);
+    check_start("0.1-compat17-live-hd-preview digamma-wallpaper\n", 0, 17, 0);
+    check_start("0.1-compat17-hd digamma-wallpaper\n", 0, 117, 0);
+    check_start("0.1-compat17-live-hd no-digamma-wallpaper\n", 0, 117, 0);
+    check_start("0.1-compat17-live-hd digamma-wallpaper2\n", 0, 117, 0);
+    check_start("0.1-compat17-live-hd apps,digamma-wallpaper,hot\n", 0, 117, 0);
+    /* A 96-byte fgets buffer cuts this token immediately before the X. */
+    char long_line[128];
+    snprintf(long_line, sizeof long_line, "%-78sdigamma-wallpaperX\n", "0.1-compat17-live-hd");
+    assert(long_line[95] == 'X');
+    check_start(long_line, 0, 117, 0);
+    check_start("0.1-compat17-live-hd digamma-wallpaper", 0, 217, 0);
+    check_start("\t0.1-compat17-live-hd  hot\tdigamma-wallpaper  apps\r\n", 2, 217, 2);
+    check_start("0.1-compat17-live-hd apps digamma-wallpaper\r\n", 0, 217, 0);
+    assert(!strcmp(phone_dir(), "compat17-hdw") && phone_now() == 217);
+    assert(phone_host_caps() == (PH_CAP_LIVE_PAGE | PH_CAP_PAD));
+    assert(phone_live_picture_supported() && !phone_live_picture_visible());
+    assert(!classic_digamma_skin_ready() && !hdw_digamma_wallpaper_ready());
+    painted = 1;
+    assert(!classic_digamma_skin_ready() && hdw_digamma_wallpaper_ready());
+    shown = 1;
+    assert(phone_live_picture_visible() && classic_digamma_skin_ready());
+    assert(phone_picture(10, tile, sizeof tile) == 217);
+    phone_page(1);
+    phone_int(4, 42);
+    phone_text(6, "new");
+    assert(calls == 10);
+    phone_int(2, 15);
+    phone_text(5, "hdw");
+    phone_log("hdw");
+    assert(calls == 13);
+    check_buttons();
+    check_start("0.1-compat17-live-hd hot\n", 0, 117, 0);
+    check_start("0.1-compat17-live-hd digamma-wallpaper\n", 0, 217, 0);
     check_start("0.1-compat17-live\n", 0, 17, 0);
     check_start("0.2.9 hot apps nc code data live\n", 0, 29, 0);
     puts("FruitBasket app dispatch and controller masks passed");

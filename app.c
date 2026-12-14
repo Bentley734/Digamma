@@ -165,6 +165,16 @@ static void scan_roms(void)
     set_notice(error ? "Cartridge folder unavailable" : "");
 }
 
+/* Leave menu values 0..11 in the range where both HD texture groups
+ * initialize. On Play, the sign/range selects exactly one controller even
+ * on renderers that don't propagate the parent panel's Alpha to images. */
+static void show_overlay(int overlay)
+{
+    if (digamma_hd && phone.page == PLAY && phone.shape != PLAIN)
+        overlay += phone.shape == CLAMSHELL ? -3 : 12;
+    phone_int(HELP_SLOT, overlay);
+}
+
 static void update_layout(void)
 {
     if (digamma_classic) {
@@ -210,14 +220,18 @@ static void menu_style(void)
 {
     /* The gameplay layer is gated by the Play page. Reuse its mode
      * (compat17) or overlay (upstream) field while browsing. */
-    phone_int(digamma_classic ? 2 : HELP_SLOT, (int)phone.settings[STYLE]);
+    int style = (int)phone.settings[STYLE];
+    /* Until the menu image is available, keep the native background.
+     * Values 8..15 display the matching texture. Play starts at 120. */
+    if (digamma_hd_wallpaper && hdw_digamma_wallpaper_ready()) style += STYLES;
+    phone_int(digamma_classic ? 2 : HELP_SLOT, style);
 }
 
 static void set_wallpaper(void)
 {
-    menu_style();
-    if (!digamma_classic)
+    if (!digamma_classic || digamma_hd_wallpaper)
         phone_picture(PIC_WALLPAPER, wallpapers[phone.settings[STYLE]], sizeof wallpapers[0]);
+    menu_style();
 }
 
 static int apply_skin(void)
@@ -469,7 +483,7 @@ static void reset_controls(void)
     play.l3 = (struct digamma_l3_input){0};
     play.edges = 0;
     play.suppress_r1 = 0;
-    phone_int(HELP_SLOT, 0);
+    show_overlay(0);
 }
 
 static void checkpoint(void)
@@ -599,7 +613,7 @@ static void show_compat_tools(const char *message)
     phone_text(2, label);
     phone_text(3, message && *message ? message : hint);
     phone_text(4, play.confirm ? "Triangle   Cancel" : "Up / down   Choose tool~n~Triangle   Resume     Circle   Leave game");
-    phone_int(HELP_SLOT, 2);
+    show_overlay(2);
 }
 
 /* Upstream has a separate thumbnail slot. */
@@ -640,7 +654,7 @@ static void show_tools(const char *message)
     phone_text(3, text);
     phone_text(4, play.confirm ? "Triangle   Cancel~n~R3   Resume" :
                 "D-pad   Navigate or adjust~n~Triangle or R3   Resume     Circle   Leave game");
-    phone_int(HELP_SLOT, 2);
+    show_overlay(2);
 }
 
 static void leave_tools(double now)
@@ -769,7 +783,7 @@ static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
     digamma_l3_filter(&play.l3, &play.help, now, direct, extra, held, edges);
     digamma_l1_filter(&play.help, now, held, edges);
     int show_help = digamma_help_visible(&play.help);
-    if (was_help != show_help) phone_int(HELP_SLOT, show_help);
+    if (was_help != show_help) show_overlay(show_help);
     uint16_t r1 = direct ? FB_DIGAMMA_R2 : DIGAMMA_START;
     if (show_help && !play.suppress_r1 && (*edges & r1)) {
         change_preference(MUTE, 1);
@@ -855,6 +869,9 @@ static void present_frame(double now)
 
 void app_tick(double now)
 {
+    /* phone_int coalesces unchanged values. A late ACK or a page change
+     * can make the wallpaper available without a settings event. */
+    if (digamma_hd_wallpaper && phone.page != PLAY) menu_style();
     if (phone.page == SETTINGS && !FIXED_SKINS && now >= phone.next_scan) {
         phone.next_scan = now + 1;
         if (refresh_skins(0)) show_settings();
@@ -1129,6 +1146,7 @@ static void shutdown_app(void)
 void app_init(void)
 {
     phone_log("Digamma %s, phone interface %s", APP_VERSION,
+              digamma_hd_wallpaper ? "compat17 HD + wallpaper" :
               digamma_hd ? "compat17 HD" : digamma_classic ? "compat17" : "upstream");
     if (!make_path(phone.rom_dir, phone_dir(), "roms")) phone.rom_dir[0] = '\0';
     if (!make_path(phone.save_dir, phone_dir(), "saves")) phone.save_dir[0] = '\0';

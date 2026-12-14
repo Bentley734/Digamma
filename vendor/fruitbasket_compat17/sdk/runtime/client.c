@@ -71,6 +71,15 @@ static int g_fast_video, g_extended_pad, g_smooth_video, g_deadline_video, g_vid
 static int g_digamma_skin_ready;
 static double g_acked;
 
+#if defined(FB_DIGAMMA_HD) && FB_DIGAMMA_HD && APP_NPICS == 11
+#define FB_HD_WALLPAPER 1
+_Static_assert(PIC_WALLPAPER == 10, "Menu wallpaper follows the nine HD skin tiles");
+static int g_digamma_wallpaper_ready;
+static double g_wallpaper_retry;
+#else
+#define FB_HD_WALLPAPER 0
+#endif
+
 static int plexvideo_client(void) { return !strcmp(APP_SLUG, "plexvideo"); }
 
 // ---- requirements (App(requires=...)): while one is missing the app registers its "Needs" screen instead ----
@@ -84,6 +93,9 @@ static void reregister(const char *why) {
     g_pad = (struct fb_pad_input){0};
     g_fast_video = g_extended_pad = g_smooth_video = g_deadline_video = g_video_visible = g_plexvideo_30fps = 0; g_picture_acks = 0;
     g_digamma_skin_ready = 0;
+#if FB_HD_WALLPAPER
+    g_digamma_wallpaper_ready = 0;
+#endif
 }
 void phone_require(int i, int met) {
     if (i < 0 || i >= APP_NREQ) return;
@@ -213,6 +225,21 @@ static void send_pic(int i, uint8_t gen, const uint8_t *d) {
         else if (split_burst && left > n && (off + n) % (4u * PH_CHUNK) == 0) usleep(750);
     }
 }
+#if FB_HD_WALLPAPER
+/* Slot 10 uses the normal picture buffer. Send its newest selection on the
+ * next client tick, independently of the slower, ordered nine-tile deck. */
+static void send_wallpaper(double t) {
+    const int i = PIC_WALLPAPER;
+    if (g_presend[i]) g_presend[i]--;
+    g_wallpaper_retry = t + FB_PLEXVIDEO_HEARTBEAT_SECONDS;
+    send_pic(i, g_pgen[i], g_pdata[i] ? g_pdata[i] : APP_PICS[i].data);
+}
+static void wallpaper_ack(const struct ph_ack *ack) {
+    g_digamma_wallpaper_ready = g_npics == APP_NPICS && ack->have_screen && ack->live &&
+        (ack->open & PH_CAP_DIGAMMA_WALLPAPER_READY) && (ack->pics & (1u << PIC_WALLPAPER)) &&
+        g_presend[PIC_WALLPAPER] != 3;
+}
+#endif
 static void send_pics(uint32_t have) {     // the pictures the host doesn't have yet (a new registration: generation 0)
     for (int i = 0; i < g_npics; i++) if (!(have >> i & 1)) {
         if (g_fast_video && i == 0) {
@@ -222,6 +249,9 @@ static void send_pics(uint32_t have) {     // the pictures the host doesn't have
             continue;
         }
 #if defined(FB_DIGAMMA_HD) && FB_DIGAMMA_HD
+#if FB_HD_WALLPAPER
+        if (i == PIC_WALLPAPER) { send_wallpaper(phone_now()); continue; }
+#endif
         /* Lost tile or fresh host. A retry belongs to the same skin. */
         if (i && g_pdata[i]) {
             send_pic(i, g_pgen[i], g_pdata[i]);
@@ -249,6 +279,15 @@ int phone_digamma_skin_ready(void) {
     return g_digamma_skin_ready && phone_video_visible() &&
            age >= 0 && age <= FB_PLEXVIDEO_VISIBLE_SECONDS;
 }
+int phone_digamma_wallpaper_ready(void) {
+#if FB_HD_WALLPAPER
+    double age = phone_now() - g_acked;
+    return g_digamma_wallpaper_ready && phone_live() &&
+           age >= 0 && age <= FB_PLEXVIDEO_VISIBLE_SECONDS;
+#else
+    return 0;
+#endif
+}
 int phone_video_native(void) { return g_smooth_video; }
 int phone_video_deadline(void) { return g_deadline_video; }
 int phone_picture(int i, const void *bc7, uint32_t size) {
@@ -256,18 +295,19 @@ int phone_picture(int i, const void *bc7, uint32_t size) {
 #if defined(FB_DIGAMMA_HD) && FB_DIGAMMA_HD
     /* The app hands over one ordered group per selection. Only publish the
      * last complete group. This includes unchanged and black padding tiles. */
-    if (i > 0) {
-        static uint8_t batch[2][9][16384];
+    enum { SKIN_TILES = 9 };
+    if (i > 0 && i <= SKIN_TILES) {
+        static uint8_t batch[2][SKIN_TILES][16384];
         static unsigned pending, next = 1;
-        _Static_assert(APP_NPICS == 10, "Digamma HD needs nine skin tiles");
+        _Static_assert(APP_NPICS == 1 + SKIN_TILES + FB_HD_WALLPAPER, "Digamma HD needs nine skin tiles");
         if (i == 1) next = 1;
         if ((unsigned)i != next || !bc7 || size != sizeof batch[0][0]) return -1;
         memcpy(batch[pending][i - 1], bc7, size);
-        if (++next < APP_NPICS) return 0;
+        if (++next <= SKIN_TILES) return 0;
         next = 1;
         if (g_pdata[1] && !memcmp(batch[0], batch[1], sizeof batch[0])) return 0;
         uint8_t gen = g_pgen[1] == 255 ? 1 : g_pgen[1] + 1;
-        for (unsigned j = 1; j < APP_NPICS; ++j) {
+        for (unsigned j = 1; j <= SKIN_TILES; ++j) {
             g_pdata[j] = batch[pending][j - 1];
             g_pgen[j] = gen;
             g_presend[j] = 2;
@@ -284,6 +324,14 @@ int phone_picture(int i, const void *bc7, uint32_t size) {
     }
     if (bc7 ? (g_pdata[i] && !memcmp(g_pdata[i], bc7, size)) : !g_pdata[i]) return 0;   // already showing it
     if (bc7) { if (!g_pdata[i] && !(g_pdata[i] = malloc(size))) return -1; memcpy(g_pdata[i], bc7, size); } else { free(g_pdata[i]); g_pdata[i] = NULL; }
+#if FB_HD_WALLPAPER
+    if (i == PIC_WALLPAPER) {
+        g_digamma_wallpaper_ready = 0;
+        /* Several taps can arrive in a single tick. Only advance the
+         * generation once for the picture that will actually be sent. */
+        if (g_presend[i] == 3) return 0;
+    }
+#endif
     g_pgen[i] = g_pgen[i] == 255 ? 1 : g_pgen[i] + 1;
     g_presend[i] = g_fast_video && i == 0 ? 2 : 3;
     return 0;
@@ -309,9 +357,19 @@ static void pics_tick(double t) {
             send_pic(0, g_pgen[0], g_pdata[0] ? g_pdata[0] : APP_PICS[0].data);
         }
     }
+    int slow_end = g_npics;
+#if FB_HD_WALLPAPER
+    if (g_npics == APP_NPICS) {
+        slow_end = PIC_WALLPAPER;
+        int pending = g_presend[PIC_WALLPAPER];
+        if (pending && (pending == 3 || t >= g_wallpaper_retry ||
+                        t < g_wallpaper_retry - FB_PLEXVIDEO_HEARTBEAT_SECONDS))
+            send_wallpaper(t);
+    }
+#endif
     if (t - slow_last < 0.4) return;
     slow_last = t;
-    for (int i = g_fast_video ? 1 : 0; i < g_npics; i++) if (g_presend[i]) {
+    for (int i = g_fast_video ? 1 : 0; i < slow_end; i++) if (g_presend[i]) {
         g_presend[i]--;
         send_pic(i, g_pgen[i], g_pdata[i] ? g_pdata[i] : APP_PICS[i].data);
     }
@@ -348,6 +406,9 @@ static void rx(void) {
             g_fast_video = !!(m.a.open & PH_CAP_DIGAMMA_VIDEO) && (!strcmp(APP_SLUG, "digamma") || plexvideo_client());
             g_video_visible = g_fast_video && !!(m.a.open & PH_CAP_VIDEO_FOREGROUND);
             g_digamma_skin_ready = g_video_visible && !!(m.a.open & PH_CAP_DIGAMMA_SKIN_READY);
+#if FB_HD_WALLPAPER
+            wallpaper_ack(&m.a);
+#endif
             int plexvideo_30fps = g_fast_video && plexvideo_client() && !!(m.a.open & PH_CAP_PLEXVIDEO_30FPS);
             if (plexvideo_30fps && !g_plexvideo_30fps) L("FruitBasket enabled 30 fps Plex Video");
             g_plexvideo_30fps = plexvideo_30fps;
@@ -382,6 +443,9 @@ static void rx(void) {
             g_pad = (struct fb_pad_input){0};
             g_fast_video = g_extended_pad = g_smooth_video = g_deadline_video = g_video_visible = g_plexvideo_30fps = 0; g_picture_acks = 0;
             g_digamma_skin_ready = 0;
+#if FB_HD_WALLPAPER
+            g_digamma_wallpaper_ready = 0;
+#endif
         }
     }
 }
@@ -453,10 +517,13 @@ int main(void) {
             g_pad = (struct fb_pad_input){0};
             g_fast_video = g_extended_pad = g_smooth_video = g_deadline_video = g_video_visible = g_plexvideo_30fps = 0; g_picture_acks = 0;
             g_digamma_skin_ready = 0;
+#if FB_HD_WALLPAPER
+            g_digamma_wallpaper_ready = 0;
+#endif
         }
         if (!g_reg) { if (t - treg > 1) { treg = t; send_reg(); } }
         else {
-            int skin_app = (g_npics == 5 || g_npics == 10) && !strcmp(APP_SLUG, "digamma");
+            int skin_app = (g_npics == 5 || g_npics == 10 || g_npics == 11) && !strcmp(APP_SLUG, "digamma");
             double ping_interval = g_fast_video && (plexvideo_client() || skin_app) ?
                                    FB_PLEXVIDEO_HEARTBEAT_SECONDS : 1.0;
             if (t - tping > ping_interval) { tping = t; struct ph_hdr p; hdr(&p, PH_PING, sizeof p); tx(&p, sizeof p); }

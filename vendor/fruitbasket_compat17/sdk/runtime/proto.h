@@ -59,6 +59,7 @@ struct ph_pic { struct ph_hdr h; uint8_t idx, gen, pad[2]; uint32_t off, n; uint
 #define PH_CAP_VIDEO_FOREGROUND 0x08 // an admitted frame slot is currently visible on the phone
 #define PH_CAP_PLEXVIDEO_30FPS 0x04 // the host scheduled the admitted Plex Video slot at up to 30 fps
 #define PH_CAP_DIGAMMA_SKIN_READY 0x02 // both scoped static skin tiles are painted
+#define PH_CAP_DIGAMMA_WALLPAPER_READY 0x01 // the current menu wallpaper is painted and visible
 struct ph_ack { struct ph_hdr h; uint32_t app_id; uint8_t have_screen, live, focused, open; uint32_t pics; };   // pics: bit i = picture i arrived
 struct ph_event { struct ph_hdr h; uint8_t ev, pad[3]; };
 // Optional gameplay controls. Buttons use Digamma's Game Boy bit order.

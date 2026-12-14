@@ -64,16 +64,21 @@ def build():
     run(sys.executable, "layout.py", output)
     compat = output / "compat"
     compat_hd = output / "compat_hd"
+    compat_hdw = output / "compat_hd_wallpaper"
 
-    def compat_layout(destination, hd=False):
+    def compat_layout(destination, hd=False, wallpaper=False):
         destination.mkdir(exist_ok=True)
         args = [sys.executable, "compat_layout.py", str(destination)]
         if hd:
             args.append("--hd")
+        if wallpaper:
+            args.append("--wallpaper")
         subprocess.run(args, cwd=ROOT, env={**environment, "FRUITBASKET": str(classic)}, check=True)
         generated = (destination / "app_gen.h").read_text(encoding="utf-8")
         pictures = (destination / "pictures.h").read_text(encoding="utf-8")
-        expected = 10 if hd else 5
+        expected = 11 if wallpaper else 10 if hd else 5
+        if wallpaper and not re.search(r"^#define PIC_WALLPAPER\s+10\b", generated, re.M):
+            parser.error("The HD wallpaper must follow the nine shell tiles")
         if (not re.search(r"^#define PIC_DISPLAY\s+0\b", generated, re.M) or
                 not re.search(rf"^#define APP_NPICS\s+{expected}\b", pictures, re.M)):
             parser.error(f"Unexpected picture registration in {destination}")
@@ -82,8 +87,9 @@ def build():
     # Button IDs follow layout order. Translate by generated event name,
     # keeping page notifications and the adjustable-row flag intact.
     events = compat_layout(compat)
-    if compat_layout(compat_hd, hd=True) != events:
-        parser.error("Both compat17 layouts must use the same event IDs")
+    if (compat_layout(compat_hd, hd=True) != events or
+            compat_layout(compat_hdw, hd=True, wallpaper=True) != events):
+        parser.error("All compat17 layouts must use the same event IDs")
     if len(set(events)) != len(events) or not 1 <= len(events) <= 32:
         parser.error("Unexpected compat17 event table")
     (compat / "actions.h").write_text(
@@ -91,8 +97,8 @@ def build():
     classic_api = (legacy_runtime / "phone.h").read_text(encoding="utf-8")
     rename = sorted(set(re.findall(r"\bphone_(\w+)\s*\(", classic_api)))
 
-    # Build the two compat17 clients with separate picture tables and SDK
-    # globals. Both deliver the same event IDs to Digamma's compact UI.
+    # Build the three compat17 clients with separate picture tables and SDK
+    # globals. All deliver the same event IDs to Digamma's compact UI.
     def compat_client(prefix, layout):
         options = (
             "-I", layout, "-I", legacy_runtime,
@@ -101,7 +107,7 @@ def build():
             "-DFB_DIGAMMA_DEADLINE=1", "-DFB_DIGAMMA_SKIN_FALLBACK=1",
             *(f"-Dphone_{fn}={prefix}_{fn}" for fn in rename),
         )
-        if prefix == "hd":
+        if prefix in ("hd", "hdw"):
             options += ("-DFB_DIGAMMA_HD=1",)
         return legacy_runtime / "client.c", options
 
@@ -121,6 +127,7 @@ def build():
     sources.append((runtime / "client.c", ("-Dmain=digamma_modern_main",)))
     sources.append(compat_client("classic", compat))
     sources.append(compat_client("hd", compat_hd))
+    sources.append(compat_client("hdw", compat_hdw))
     # Follow the app SDK's link options when using a release that ships kwrap.mk.
     sdk_ldflags = []
     app_rules = fruitbasket / "sdk/kwrap.mk"

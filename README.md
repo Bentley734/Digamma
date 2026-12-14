@@ -1,8 +1,8 @@
 <img align="right" width="80" height="80" alt="Digamma palm icon" src="icon.png">
 
-# Digamma for PS5 · v0.4.8
+# Digamma for PS5 · v0.4.9
 
-**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.8/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.8/Digamma-PS5-v0.4.8.zip) · [Windows version](https://github.com/Bentley734/Digamma-PC)
+**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.9/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.9/Digamma-PS5-v0.4.9.zip) · [Updated compat17 HD host](https://github.com/Bentley734/Digamma/releases/download/v0.4.9/FruitBasket-compat17-live-hd.elf) · [Windows version](https://github.com/Bentley734/Digamma-PC)
 
 Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. The same app works with **FruitBasket compat17**, **compat17 HD** and [upstream FruitBasket 0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9). It reads `/data/fruitbasket/phoned/version` once at startup and loads one phone interface. The same ROMs, battery saves, manual states and Quick Resume work across all three. Simulated phone tests passed. Console rendering, speed and audio still need a hardware check.
 
@@ -12,7 +12,9 @@ Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis
 
 *FruitBasket SDK previews of compat17 HD using demo data.*
 
-## What changed in v0.4.8
+## What changed in v0.4.9
+
+**Compat17 HD now uses the exact upstream wallpaper images.** Install both the new HD host and Digamma v0.4.9 for this feature. Each background has its own picture slot, separate from the nine controller tiles. While the picture loads, the menu uses the selected style’s colors. Original compat17 and older HD hosts keep lightweight native backgrounds. Upstream users only need the app update.
 
 Choose **Settings → Menu style** and press **Left / Right** to try the eight PC styles. Each change takes effect immediately. Digamma saves your choice in `menu-style` and restores it on compat17, compat17 HD and upstream, even when you switch hosts.
 
@@ -20,7 +22,9 @@ Choose **Settings → Menu style** and press **Left / Right** to try the eight P
 
 *FruitBasket SDK previews of the compat17 HD library. The four designs are iPhone, Liquid Glass, Golden Hour and Vice Pink. Each has a dark variant.*
 
-Compat17 and compat17 HD draw the wallpapers with native phone shapes, including pixel-art palms at sunset. Upstream uses the PC-inspired wallpaper textures. Both approaches keep the PS5 navigation and leave the full-resolution controller skins and seam fix from v0.4.7 in place. No FruitBasket update is required.
+The compat17 menus now cover gameplay textures with a solid layer to keep large placeholder glyphs out of the library and cartridge browser. HD separates the regular and SP controllers and hides unpainted tiles while the host prepares the skin. Regular panels retain 384 × 384 pixels, SP retains 256 × 456, and both keep the seam coverage from v0.4.7. The new HD layout has 462 widgets, down from 1,099 in v0.4.8.
+
+The SDK tests compared all eight HD backgrounds byte for byte with upstream. The previews show simulated phone screens. The glyph and skin changes still need confirmation on PS5 hardware.
 
 [Cartridge browser](docs/ps5/ps5-compat17-browser.png) · [Compat17 HD gameplay](docs/ps5/ps5-compat17-hd.png) · [Upstream library](docs/ps5/ps5-library.png) · [Upstream Settings](docs/ps5/ps5-settings.png) · [Upstream Game tools](docs/ps5/ps5-game-tools.png)
 
@@ -28,7 +32,7 @@ Compat17 and compat17 HD draw the wallpapers with native phone shapes, including
 
 1. Close GTA VI and back up `/data/fruitbasket/apps/digamma/`, especially `saves/` and `states/`.
 2. Use the included `install-digamma.elf` with your existing PS5 ELF loader. For a manual install, copy just `app.elf`, `app.json` and `icon.bc7` from `data/fruitbasket/apps/digamma/` into the matching folder on the console. Keep the existing folders and settings. Choose one installation method.
-3. Start your existing FruitBasket host before opening Digamma. The installer updates only Digamma. FruitBasket is a separate prerequisite. Use compat17 HD or upstream for the complete skin collection.
+3. Start one FruitBasket host before opening Digamma. For the matching HD wallpapers, use `FruitBasket-compat17-live-hd.elf` from this release in a fresh GTA VI session. The app installer does not update FruitBasket. If you already use upstream, keep that host.
 4. Open Digamma in GTA VI. Select a system, a cartridge and **Play selected cartridge**. Release the cartridge buttons once as the game opens. You can keep R2 held.
 5. To try an original test cartridge from the full ZIP, copy a file from `demos/` to the matching system folder under `roms/` and choose **Refresh**. The installer leaves these demos out of your library.
 
@@ -36,7 +40,7 @@ If you switch hosts, restart Digamma after the new host is running. If the versi
 
 ### Checking startup
 
-The first screen should show **Cartridge library** with six systems, even with no ROMs installed. With HD, `/data/fruitbasket/phoned/version` should read `0.1-compat17-live-hd`. Check the latest launch in `/data/fruitbasket/apps/digamma/digamma.log` for `Digamma 0.4.8, phone interface compat17 HD` (or `compat17` on the original host), `Compat17 library ready` and `screen delivered`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from that session. Leave your saves and settings in place.
+The first screen should show **Cartridge library** with six systems, even with no ROMs installed. With the new HD host, `/data/fruitbasket/phoned/version` should read `0.1-compat17-live-hd digamma-wallpaper`. Without the extra word, Digamma uses the older HD layout. Check the latest launch in `/data/fruitbasket/apps/digamma/digamma.log` for `Digamma 0.4.9, phone interface compat17 HD + wallpaper` (or `compat17 HD` or `compat17` on earlier hosts), `Compat17 library ready` and `screen delivered`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from that session. Leave your saves and settings in place.
 
 Digamma recognizes `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/` and `roms/Genesis/`, plus older flat libraries in `roms/`. The game runs at its cartridge rate and the phone displays up to 30 pictures per second.
 
@@ -111,6 +115,6 @@ On the tested PS5, AudioOut accepted nonzero PCM with zero output errors while G
 
 Install Python 3, Pillow and NumPy. From the source folder, run `python build_ps5.py --sdk <PS5-SDK> --llvm <LLVM-bin> --fruitbasket <FruitBasket>` with the PS5 Payload SDK, the LLVM bin directory and a FruitBasket v0.2.9 checkout. The compat17 app SDK is included under `vendor/fruitbasket_compat17/`. The standard installer and manual files appear in `build/ps5/`.
 
-Run `python tests/compat_layout_test.py`, `python tests/layout_test.py --fruitbasket <FruitBasket>` and `python tests/ps5_skins_test.py --fruitbasket <FruitBasket> --cc <clang>` for the phone layouts and artwork. On Windows with LLVM-MinGW in `build/toolchain/`, set `FRUITBASKET` to that same checkout. After building the PS5 app, run `python build_pc.py --test` to generate original test cartridges, then `python tests/ps5_player_test.py` to exercise the PS5 app with all three simulated interfaces, including a process restart and cross-host state restores. The PCM routing tests use `python tests/audio_test.py --cc <clang>`. The live stream test in `tests/fruitymusic_test.py` needs POSIX sockets.
+Run `python tests/compat_layout_test.py`, `python tests/layout_test.py --fruitbasket <FruitBasket>` and `python tests/ps5_skins_test.py --fruitbasket <FruitBasket> --cc <clang>` for the phone layouts and artwork. On Windows with LLVM-MinGW in `build/toolchain/`, set `FRUITBASKET` to that same checkout. After building the PS5 app, run `python build_pc.py --test` to generate original test cartridges, then `python tests/ps5_player_test.py` to exercise the PS5 app with all four simulated interfaces (original compat17, older HD, updated HD and upstream), including a process restart and cross-host state restores. The PCM routing tests use `python tests/audio_test.py --cc <clang>`. The live stream test in `tests/fruitymusic_test.py` needs POSIX sockets.
 
 The adapters use binjgb, mGBA, FCEUmm, LakeSnes and ClownMDEmu. See `vendor/` and `cores/` in the source archive for notices and revisions. The BC7 encoder is adapted from FruityFish. The PNG reader uses stb_image. The included skins use the supplied artwork. Third-party marks and artwork belong to their respective owners.

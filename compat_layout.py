@@ -17,12 +17,17 @@ from theme_art import (PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, COMPAT_GRID, PANEL
 
 
 HD = False
+WALLPAPER = False
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("out", nargs="?", default="build")
+    parser.add_argument("out", nargs="?")
     parser.add_argument("--hd", action="store_true", help="Use the upgraded host's nine replaceable tiles")
+    parser.add_argument("--wallpaper", action="store_true", help="Use the HD host's dedicated menu texture")
     args = parser.parse_args()
+    if args.wallpaper and not args.hd:
+        parser.error("--wallpaper requires --hd")
     HD = args.hd
+    WALLPAPER = args.wallpaper
 
 PLAY_PAGE = 1
 PLAY_START = 120
@@ -88,10 +93,20 @@ def page_tile(name, page, width, height, children, *, primary=False, highlighted
     )
 
 
-def gameplay_image(name, texture, layout, states):
+def mode_image(name, texture, layout, states):
     image = ui.image(name, texture, layout, binding=ui.bind_alpha(ui.INT(2), states, default=0))
     image[3].insert(2, ui.AI("Alpha", 0))
     return image
+
+
+def overlay_card(card, overlay):
+    if not HD:
+        return show_when(card, ui.INT(1), overlay)
+    # See show_overlay in app.c. The HUD has no selectable controls.
+    states = {base + overlay: 100 for base in (-3, 0, 12)}
+    card[3].insert(2, ui.bind_alpha(ui.INT(1), states, default=0))
+    card[3].insert(2, ui.AI("Alpha", 0))
+    return card
 
 
 def controls_card():
@@ -105,7 +120,7 @@ def controls_card():
         "ControllerOverlay", [ui.rect("HintBackdrop", BLACK, radius=20, alpha=94), information],
         ui.LP(798, 290, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
     )
-    return show_when(hint, ui.INT(1), 1)
+    return overlay_card(hint, 1)
 
 
 def tools_card():
@@ -127,11 +142,11 @@ def tools_card():
     card = ui.panel("GameTools", [
         ui.rect("ToolsBackdrop", BLACK, radius=22, alpha=97), details,
     ], ui.LP(798, 596, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 30)))
-    return show_when(card, ui.INT(1), 2)
+    return overlay_card(card, 2)
 
 
 def frame_states(themes, scales, ready=(0, 1)):
-    # 0..7 = menus, 120 = starting. Odd values identify the classic theme or
+    # 0..15 = menus, 120 = starting. Odd values identify the classic theme or
     # HD shape modulo six. Adding 36 acknowledges the skin without changing it.
     return {PLAY_START + 2 * theme + 1 + 6 * scale + 36 * painted: 100
             for theme in themes for scale in scales for painted in ready}
@@ -141,7 +156,15 @@ def shell_images():
     if HD:
         for shape, grid, scales in ((0, PANEL_GRID, (2, 3, 4, 5)), (1, SP_GRID, (1, 2, 3, 5))):
             states = frame_states((shape,), scales, ready=(1,))
-            yield skin_layer(f"Shell{shape}_", skin_tiles, grid, states)
+            deck = skin_layer(f"Shell{shape}_", skin_tiles, grid, states)
+            # Both layouts must exist at boot for the SDK to initialize the
+            # textures. A separate Visible guard excludes the other geometry
+            # on Play, even if a child image ignores inherited Alpha.
+            deck[3][deck[3].index(kid(deck, "LayoutParams"))] = ui.LP(PHONE_WIDTH, PHONE_HEIGHT, ha="HALIGN_LEFT")
+            links = kid(kid(deck, "BindingSet"), "LinkRequests")[3]
+            links.append(ui.bool_link("Visible", ui.INT(1), 11, "LESS_EQUAL") if shape else
+                         ui.bool_link("Visible", ui.INT(1), 0, "GREATER_EQUAL"))
+            yield deck
     else:
         for theme, pair in enumerate(skin_tiles):
             states = frame_states((theme,), range(2, 6), ready=(1,))
@@ -152,6 +175,10 @@ def gameplay_textures():
     # Keep images initialized during page transitions. Each skin group
     # and live frame has its own mode gate beneath the Play page gate.
     images = list(shell_images())
+    if HD:
+        # Hide the borrowed placeholders until a complete deck is painted.
+        images.append(ui.rect("WaitingForSkin", BLACK,
+                              binding=ui.bind_if("Visible", ui.INT(2), PLAY_START + 36, "LESS_EQUAL")))
     groups = [("Themed", (0,) if HD else (0, 1), 389, 826, (2, 3, 4, 5)),
               ("Plain", (2,), PHONE_HEIGHT // 2, 856, (2, 3, 4, 5))]
     if HD:
@@ -161,7 +188,7 @@ def gameplay_textures():
             side = fit if scale == 5 else scale * 256
             name = f"Fit{group}" if scale == 5 else f"Integer{group}{scale}"
             layout = ui.LP(side, side, ha="HALIGN_CENTER", m=(0, center - side // 2, 0, 0))
-            images.append(gameplay_image(name, display, layout, frame_states(themes, (scale,))))
+            images.append(mode_image(name, display, layout, frame_states(themes, (scale,))))
     textures = ui.panel("GameplayTextures", images, ui.FILL(),
                         binding=ui.bind_alpha(ui.PAGE(), {PLAY_PAGE: 100}, default=0))
     textures[3].insert(2, ui.AI("Alpha", 0))
@@ -197,20 +224,33 @@ class DigammaLayout(App):
             if not find([element], lambda node: node[1] == "Name" and text(node) == "GameplayPlaceholder")
         ]
         menu_chrome(tree)
-        canvas = gameplay_canvas()
-        canvas[3].insert(2, copy.deepcopy(kid(named(tree, "RECT_Background"), "DependencyLayoutParams")))
         background = named(tree, "RECT_Background")
-        backdrop = menu_background()
-        backdrop[3].insert(2, copy.deepcopy(kid(background, "DependencyLayoutParams")))
-        children.insert(children.index(background) + 1, backdrop)
-        children.append(canvas)
+        canvas = gameplay_canvas()
+        # Draw the live textures first. An opaque menu plane above them
+        # also blocks unpainted glyphs while page and mode events cross.
+        cover = ui.rect("MenuCover", BLACK, binding=ui.bind_if("Visible", ui.PAGE(), PLAY_PAGE, "NOT_EQUAL"))
+        for header in ("RECT_Header", "TXT_Header"):
+            named(tree, header)[3].insert(2, ui.bind_if("Visible", ui.PAGE(), PLAY_PAGE, "NOT_EQUAL"))
+        backdrops = [canvas, cover, menu_background(compact=WALLPAPER)]
+        if WALLPAPER:
+            # Modes 0..7 show the native style until the host acknowledges the
+            # matching upload. Modes 8..15 show only the full-screen texture.
+            ready = {i + len(STYLES): 100 for i in range(len(STYLES))}
+            image = mode_image("MenuWallpaperHD", sky, ui.FILL(), ready)
+            # compat17 predates ui.image(fill=True).
+            kid(image, "SpecializedLayoutParams")[3].append(ui.V("Stretch", "FILL"))
+            backdrops.append(image)
+        for layer in backdrops:
+            layer[3].insert(2, copy.deepcopy(kid(background, "DependencyLayoutParams")))
+        index = children.index(background) + 1
+        children[index:index] = backdrops
         return top, tree
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.8",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.9",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Bring eight PC menu styles to compat17 and refresh all PS5 menus",
+    changes="Match upstream wallpapers on supported HD hosts and retain native menu backgrounds on older hosts",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 
@@ -220,6 +260,9 @@ app.icon_texture = display = app.picture(PHONE_ICON, 256, 0.5, tex=DISPLAY_TEXTU
 if HD:
     skin_tiles = [app.picture(art, 128, tex=tex, slot=f"shell{i}")
                   for i, (art, tex) in enumerate(zip(skin_pieces("pocket-black"), HD_TEXTURES))]
+    if WALLPAPER:
+        from ps5_wallpaper import wallpaper
+        sky = app.picture(wallpaper(0), 128, tex="vehicle_underglow", slot="wallpaper")
 else:
     skin_tiles = [
         tuple(app.picture(art, 128, tex=tex, slot=f"skin_{theme.replace('-', '_')}_{half}")
@@ -340,8 +383,9 @@ def settings_page():
 
 def cartridge(index):
     labels = [line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT")]
-    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 93,
-                       ui.panel("CartridgeBody", surface("Cartridge", labels, ui.INT(2)), ui.FILL()))
+    # The acknowledgement bit changes the background source, not the card colors.
+    face = surface("Cartridge", labels, ui.INT(2), packed=WALLPAPER)
+    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 93, ui.panel("CartridgeBody", face, ui.FILL()))
     return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
 
 
@@ -373,4 +417,5 @@ def play():
 
 
 if __name__ == "__main__":
-    app.build(os.path.abspath(args.out))
+    destination = args.out or ("build/ps5/compat_hd_wallpaper" if WALLPAPER else "build")
+    app.build(os.path.abspath(destination))

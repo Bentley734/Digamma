@@ -73,7 +73,7 @@ def badge(index):
         piece(14, 21, 3, 12, BLACK)
         if index == 2:
             piece(22, 20, 12, 14, BLACK, 2)
-        piece(36, 28, 5, 5, BLACK, 3)
-        piece(41, 22, 5, 5, BLACK, 3)
+        piece(36, 28, 5, 5, BLACK, 2)
+        piece(41, 22, 5, 5, BLACK, 2)
     return ui.panel("ConsoleBadge", parts, ui.LP(54, 54, ha="HALIGN_LEFT", va="VALIGN_CENTER",
                                                 m=(17, 0, 0, 0)))
