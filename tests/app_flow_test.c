@@ -189,6 +189,20 @@ enum {
     RAW_L1 = 64, RAW_R1 = 128, RAW_TRIANGLE = 256, RAW_L2 = 512, RAW_R2 = 1024
 };
 
+/* Raw compat17 page notifications and button IDs from compat/app_gen.h.
+ * Exercise the translation to upstream events in classic_event(). */
+enum {
+    C17_HOME = PHONE_EV_PAGE(0), C17_PLAY = PHONE_EV_PAGE(1),
+    C17_LIBRARY = PHONE_EV_PAGE(2), C17_SETTINGS = PHONE_EV_PAGE(3)
+};
+enum {
+    C17_SYS0, C17_SYS1, C17_SYS2, C17_SYS3, C17_SYS4, C17_SYS5,
+    C17_REFRESH, C17_PREV, C17_NEXT,
+    C17_CART0, C17_CART1, C17_CART2, C17_CART3, C17_CART4,
+    C17_THEME, C17_SCALING, C17_OUTPUT, C17_BUTTONS, C17_SPEED, C17_VOLUME,
+    C17_AUDIO, C17_AUDIO_ROUTE
+};
+
 static void classic_guide(uint16_t select)
 {
     buttons = edges = select;
@@ -207,16 +221,63 @@ static void classic_tools(uint16_t select)
     assert(values[1] == 2 && !audio_enabled && strstr(texts[2], "Save slot 1"));
 }
 
-static void classic_shelves(void)
+static void classic_shelves(int selected_shelves)
 {
     static const char *const suffix[] = {".gb", ".gbc", ".gba", ".nes", ".sfc", ".md"};
     for (int i = 0; i < 6; ++i) {
-        classic_event(PHONE_EV_PAGE(2 + i));
+        classic_event(C17_SYS0 + i);
+        classic_event(C17_LIBRARY);
         assert(values[2] == 0 && values[0] == (i ? 1 : 5));
+        assert(values[1] == i + (i < selected_shelves ? 6 : 0));
         assert(strstr(texts[0], suffix[i]) && !audio_enabled);
-        classic_event(PHONE_EV_PAGE(0));
-        assert(values[2] == 0 && strstr(texts[1], "Game skin"));
+        classic_event(C17_HOME);
+        assert(!values[2]);
     }
+}
+
+static void classic_settings(void)
+{
+    classic_event(C17_THEME); /* A hidden Settings row cannot change the skin. */
+    classic_event(C17_SETTINGS);
+    assert(!values[0] && !values[1] && !values[2]);
+    assert(!strcmp(texts[0], "Pocket Black") && !strcmp(texts[1], "Scale · Integer"));
+    assert(!strcmp(texts[2], "Video · 30 FPS") && !strcmp(texts[3], "Buttons · Standard"));
+    assert(!strcmp(texts[4], "Volume · 100%"));
+
+    classic_event(C17_THEME);
+    classic_event(C17_SCALING);
+    classic_event(C17_OUTPUT);
+    classic_event(C17_BUTTONS);
+    assert(!strcmp(texts[0], "Atomic Pink") && !strcmp(texts[1], "Scale · Fit"));
+    assert(!strcmp(texts[2], "Video · Native") && !strcmp(texts[3], "Buttons · Square/Triangle"));
+    classic_event(C17_SPEED);
+    assert(values[1] == 4);
+    classic_event(PHONE_EV_LEFT | C17_VOLUME);
+    assert(volume == 95 && !strcmp(texts[4], "Volume · 95%"));
+    classic_event(C17_AUDIO);
+    assert(values[1] == 6 && !volume);
+    classic_event(C17_AUDIO_ROUTE);
+    assert(values[1] == 7 && fruitymusic_enabled);
+
+    /* Circle returns to Home. Reopening must repopulate the standalone page. */
+    classic_event(C17_HOME);
+    assert(!values[1] && !values[2]);
+    classic_event(C17_SETTINGS);
+    assert(!values[0] && values[1] == 7 && !values[2] && !strcmp(texts[0], "Atomic Pink"));
+    classic_event(PHONE_EV_LEFT | C17_AUDIO_ROUTE);
+    assert(values[1] == 6 && !fruitymusic_enabled);
+    classic_event(PHONE_EV_LEFT | C17_AUDIO);
+    assert(values[1] == 4 && volume == 95);
+    classic_event(C17_VOLUME);
+    classic_event(PHONE_EV_LEFT | C17_SPEED);
+    classic_event(PHONE_EV_LEFT | C17_BUTTONS);
+    classic_event(PHONE_EV_LEFT | C17_OUTPUT);
+    classic_event(PHONE_EV_LEFT | C17_SCALING);
+    assert(!values[0] && !values[1] && !values[2] && volume == 100);
+    assert(!strcmp(texts[0], "Atomic Pink") && !strcmp(texts[1], "Scale · Integer"));
+    assert(!strcmp(texts[2], "Video · 30 FPS") && !strcmp(texts[3], "Buttons · Standard"));
+    assert(!strcmp(texts[4], "Volume · 100%"));
+    classic_event(C17_HOME);
 }
 
 static void hd_skins(void)
@@ -227,59 +288,55 @@ static void hd_skins(void)
         "GBC Dandelion", "GBC Grape", "GBC Kiwi", "Pocket White", "Pokémon Yellow",
         "Custom panel", "Custom SP",
     };
-    assert(!strcmp(texts[2], "Atomic Pink"));
+    classic_event(C17_SETTINGS);
+    assert(!strcmp(texts[0], "Atomic Pink"));
     for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
         shell_tiles = 0;
-        classic_event(i == 0 ? PHONE_EV_LEFT | 2 : 2);
-        assert(!strcmp(texts[2], names[i]) && shell_tiles == 0x1ff && !values[2]);
+        classic_event(i == 0 ? PHONE_EV_LEFT | C17_THEME : C17_THEME);
+        assert(!strcmp(texts[0], names[i]) && shell_tiles == 0x1ff && !values[2]);
         if (i != 2 && i != 7 && i < 17) continue;
         int before = pictures;
-        classic_event(PHONE_EV_PAGE(1));
+        classic_event(C17_HOME);
+        assert(values[1] && strstr(texts[0], "Quick Resume"));
+        classic_event(C17_PLAY);
         assert(values[2] == 120);
         advance(40);
         int shape = i == 2 ? 2 : i == 17 ? 0 : 1;
         int scale = shape == 1 ? 3 : 4;
         assert(pictures > before && audio_enabled && values[2] == 121 + 2 * shape + 6 * scale + 36);
-        classic_event(PHONE_EV_PAGE(0));
-        assert(!values[2] && !audio_enabled && !strcmp(texts[2], names[i]));
+        classic_event(C17_HOME);
+        classic_event(C17_SETTINGS);
+        assert(!values[2] && !audio_enabled && !strcmp(texts[0], names[i]));
     }
+    classic_event(C17_HOME);
     /* Leave the custom SP selected for the restart and cross-host checks. */
     assert(!wallpaper_updates && !thumbnails && requested == -1);
 }
 
 static void classic_flow(void)
 {
-    /* These event numbers belong to compat/app_gen.h, not the upstream
-     * table. Updating one layout should never silently reorder the other. */
     assert(!wallpaper_updates && shell_tiles == (digamma_hd ? 0x1ffu : 0u) && !values[1] && volume == 100);
     assert(!values[2] && !pictures);
-    classic_event(0);  /* Refresh */
-    assert(strstr(texts[1], "Game skin") && !strcmp(texts[2], "Pocket Black"));
-    classic_shelves();
-    classic_event(2);  /* Adjust */
-    assert(!strcmp(texts[2], "Atomic Pink"));
-    classic_event(1);  /* Option */
-    assert(strstr(texts[1], "Scale") && !strcmp(texts[2], "Integer"));
-    classic_event(PHONE_EV_LEFT | 2);
-    assert(!strcmp(texts[2], "Fit"));
-    classic_event(2);
-    classic_event(PHONE_EV_LEFT | 1);
-    assert(!strcmp(texts[2], "Atomic Pink"));
-    classic_event(PHONE_EV_PAGE(2));
-    assert(values[0] == 5 && strstr(texts[5], "of 6"));
+    classic_event(C17_REFRESH);
+    classic_shelves(0);
+    classic_settings();
+    classic_event(C17_SYS0);
+    classic_event(C17_LIBRARY);
+    assert(values[0] == 5 && !values[1] && strstr(texts[5], "of 6"));
     for (int row = 0; row < 5; ++row) {
-        classic_event(5 + row);
-        assert(values[1] && !strncmp(texts[row], "> ", 2));
+        classic_event(C17_CART0 + row);
+        assert(values[1] == 6 && !strncmp(texts[row], "> ", 2));
     }
-    classic_event(4); /* Next */
+    classic_event(C17_NEXT);
     assert(values[0] == 1 && strstr(texts[5], "of 6"));
-    classic_event(3); /* Previous */
+    classic_event(C17_PREV);
     assert(values[0] == 5 && !strncmp(texts[4], "> ", 2));
-    classic_event(PHONE_EV_PAGE(0));
-    classic_event(PHONE_EV_PAGE(3));
-    classic_event(5);
-    assert(values[1] && strstr(texts[0], ".gbc"));
-    classic_event(PHONE_EV_PAGE(1));
+    classic_event(C17_HOME);
+    classic_event(C17_SYS1);
+    classic_event(C17_LIBRARY);
+    classic_event(C17_CART0);
+    assert(values[1] == 7 && strstr(texts[0], ".gbc"));
+    classic_event(C17_PLAY);
     assert(!values[1] && values[2] == 120);
     capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
     pad_available = 1;
@@ -354,11 +411,12 @@ static void classic_flow(void)
     shown = 1;
     advance(40);
     assert(audio_enabled && values[2] == unpainted + 36);
-    classic_event(PHONE_EV_PAGE(3)); /* Native Circle returns to the library. */
-    assert(!audio_enabled && values[1] && !values[2] && requested == -1);
-    classic_event(PHONE_EV_PAGE(0));
+    classic_event(C17_LIBRARY); /* Circle returns to the selected GBC cartridge. */
+    assert(!audio_enabled && values[1] == 7 && !values[2] && requested == -1);
+    assert(!strncmp(texts[0], "> ", 2) && strstr(texts[0], ".gbc"));
+    classic_event(C17_HOME);
     assert(values[1] && strstr(texts[0], "Quick Resume"));
-    classic_shelves();
+    classic_shelves(2); /* GB and GBC each retain a selection. */
     if (digamma_hd) hd_skins();
     printf("Compat17%s navigation, settings, pad, skin readiness, tools and save states passed.\n",
            digamma_hd ? " HD (17 built-ins and two PNGs)" : "");
@@ -371,10 +429,14 @@ static void resume_classic(int from_upstream)
     assert(strstr(texts[0], ".gbc") && volume == (from_upstream ? 90u : 95u));
     const char *skin = digamma_hd ? (from_upstream ? "Rayquaza SP" : "Custom SP")
                                   : (from_upstream ? "Pocket Black" : "Atomic Pink");
-    assert(!strcmp(texts[2], skin));
+    classic_event(C17_SETTINGS);
+    assert(!strcmp(texts[0], skin) && values[1] == 4 && !values[2]);
+    assert(!strcmp(texts[4], from_upstream ? "Volume · 90%" : "Volume · 95%"));
+    classic_event(C17_HOME);
+    assert(values[1] && strstr(texts[0], "Quick Resume") && strstr(texts[0], ".gbc"));
     capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
     skin_ready = shown = pad_available = 1;
-    classic_event(PHONE_EV_PAGE(1));
+    classic_event(C17_PLAY);
     assert(values[2] == 120);
     advance(100);
     assert(pictures && audio_enabled && ps5_state_exists(from_upstream ? 3 : 1));

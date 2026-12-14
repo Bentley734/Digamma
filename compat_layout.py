@@ -23,7 +23,10 @@ if __name__ == "__main__":
 
 PLAY_PAGE = 1
 PLAY_START = 120
-FIRST_LIBRARY_PAGE = 2
+# The compat17 SDK supports eight pages. Each system tile supplies the
+# selected system on focus, then Cross opens the shared cartridge browser.
+LIBRARY_PAGE = 2
+SETTINGS_PAGE = 3
 SYSTEMS = ("Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis")
 ROW_COUNT = 5
 # The host matches the slug, exact texture keys, dimensions and order.
@@ -63,7 +66,12 @@ def row(name, *children, gap=12):
                     padding=gap, behaviors=[ui.row_nav()])
 
 
-def page_tile(name, page, width, height, children, *, primary=False, highlighted=True):
+def page_tile(name, page, width, height, children, *, primary=False, highlighted=True, focus_event=None):
+    behaviors = ui.page_link(page)
+    if focus_event:
+        behaviors.insert(1, ui.ITEM("uiFocusedScriptEventBehavior", ui.V("Name", "focus"),
+                                    ui.V("EventChannel", "CELLPHONE"),
+                                    ui.V("HashParameter", ui.event(focus_event))))
     return ui.panel(
         name,
         [ui.rect(f"{name}Focus", style="WIDGET_FOCUS_ADORNMENT", radius=18,
@@ -72,7 +80,7 @@ def page_tile(name, page, width, height, children, *, primary=False, highlighted
              ui.rect("TileSurface", ACCENT if primary else BLACK, radius=14, alpha=94 if primary else 79),
              *children,
          ], ui.FILL(m=(6, 6, 6, 6)))],
-        ui.LP(width, height), ui.page_link(page),
+        ui.LP(width, height), behaviors,
     )
 
 
@@ -199,10 +207,10 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.4",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.5",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Fix Settings navigation and library visibility" + (" and support high-resolution skins" if HD else ""),
-    parents={PLAY_PAGE: ui.UP},
+    changes="Dedicated Settings page with eight controls beside the library",
+    parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 
 # The live frame shares the launcher icon on this host.
@@ -224,25 +232,43 @@ def heading(name, title):
 
 
 def system_tile(index):
-    return page_tile(f"System{index}", FIRST_LIBRARY_PAGE + index, 375, 100, [
+    return page_tile(f"System{index}", LIBRARY_PAGE, 375, 120, [
         ui.label("SystemName", SYSTEMS[index], lp=ui.CENTER(332, 63), color=INK,
                  size=35, halign="LEFT", fit=True),
-    ])
+    ], focus_event=f"DIGAMMA_SYS{index}")
 
 
-def setting(event, slot):
-    content = ui.panel(f"{event}Content", [
+def choice_label(name, label, states):
+    # Static labels share one int so the six text slots can hold longer
+    # values, custom filenames and any warning from the app.
+    return ui.label(name, label, lp=ui.CENTER(WIDTH - 148, 64), color=INK,
+                    size=35, halign="CENTER", fit=True,
+                    binding=ui.bind_alpha(ui.INT(1), {i: 100 for i in states}, default=0))
+
+
+def setting(event, slot=None, *, choices=(), shift=0):
+    event = "DIGAMMA_" + event
+    content = [
         line("SettingPrev", "‹", size=44, width=WIDTH - 72, color=ACCENT),
         line("SettingNext", "›", size=44, width=WIDTH - 72, color=ACCENT, align="RIGHT"),
-        ui.label("SettingValue", " ", lp=ui.CENTER(WIDTH - 148, 64), color=INK,
-                 size=35, halign="CENTER", fit=True, binding=ui.bind_text(ui.TEXT(slot))),
-    ], ui.FILL())
-    button = ui.button(event, "", WIDTH, 94, radius=18, content=content)
+    ]
+    if choices:
+        for index, title in enumerate(choices):
+            states = [i for i in range(12) if (i >> shift) % len(choices) == index]
+            content.append(choice_label(f"{event}_{index}", title, states))
+    else:
+        if slot == 0:
+            content.append(ui.label("SkinHeading", "Game skin", lp=ui.LP(WIDTH - 148, 40,
+                                    ha="HALIGN_CENTER", m=(0, 7, 0, 0)), size=27, color=MUTED, halign="CENTER"))
+        content.append(ui.label("SettingValue", " ", lp=ui.LP(WIDTH - 148, 62, ha="HALIGN_CENTER",
+                                va="VALIGN_CENTER", m=(0, 35 if slot == 0 else 0, 0, 0)), color=INK,
+                                size=35, halign="CENTER", fit=True, binding=ui.bind_text(ui.TEXT(slot))))
+    button = ui.button(event, "", WIDTH, 128 if slot == 0 else 100, radius=18,
+                       content=ui.panel(f"{event}Content", content, ui.FILL()))
     kid(kid(button, "BehaviorSet"), "Behaviors")[3].append(ui.adjustable(event))
-    # A bare button after a navigable row is skipped on Down. Keep each
-    # setting in its own vertical group so Left/Right still adjust the value.
     button[3].insert(button[3].index(kid(button, "Name")),
-                     ui.bind_if("BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE(), 0))
+                     ui.bind_if("BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE(), SETTINGS_PAGE))
+    # Each row needs its own vertical group. Left and Right adjust the value.
     return ui.stack("Nav_" + event, [button], ui.LP(ha="HALIGN_CENTER"),
                     padding=0, behaviors=[ui.nav(None)])
 
@@ -265,15 +291,32 @@ def notice(name, top=0):
 
 @app.screen
 def library_home():
+    settings = page_tile("OpenSettings", SETTINGS_PAGE, 498, 80, [
+        ui.label("SettingsTitle", "Settings", lp=ui.CENTER(), color=INK, size=35),
+    ])
     return ui.stack("LibraryHome", [
         heading("LibraryHeading", "Cartridge library"), notice("LibraryNotice"), resume_tile(),
         *(row(f"Systems{index // 2}", system_tile(index), system_tile(index + 1))
           for index in range(0, len(SYSTEMS), 2)),
-        row("LibraryActions", ui.button("DIGAMMA_REFRESH", "Refresh", WIDTH, 78, size=31, radius=18)),
-        heading("SettingsHeading", "Settings"),
-        setting("DIGAMMA_OPTION", 1), setting("DIGAMMA_ADJUST", 2),
-        line("SettingsHelp", slot=3, size=30, height=104, wrap=True, rich=True, color=MUTED),
-    ], ui.LP(), padding=12)
+        row("LibraryActions", settings, ui.button("DIGAMMA_REFRESH", "Refresh", 252, 80, size=30, radius=18)),
+    ], ui.LP(), padding=14)
+
+
+@app.page(SETTINGS_PAGE)
+def settings_page():
+    return ui.stack("SettingsPage", [
+        heading("SettingsHeading", "Settings"), notice("SettingsNotice"),
+        setting("THEME", 0),
+        setting("SCALING", 1),
+        setting("OUTPUT", 2),
+        setting("BUTTONS", 3),
+        setting("SPEED", choices=("Fast-forward · 2x", "Fast-forward · 4x", "Fast-forward · 8x"), shift=2),
+        setting("VOLUME", 4),
+        setting("AUDIO", choices=("Game audio · On", "Game audio · Muted"), shift=1),
+        setting("AUDIO_ROUTE", choices=("Output · PS5", "Output · FruityMusic")),
+        line("SettingsHelp", "Left / right   Change value     Circle   Back", size=29,
+             height=72, align="CENTER", color=MUTED),
+    ], ui.LP(), padding=10)
 
 
 def cartridge(index):
@@ -284,13 +327,15 @@ def cartridge(index):
     return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
 
 
+@app.page(LIBRARY_PAGE)
 def system_library():
     start = page_tile("StartGame", PLAY_PAGE, WIDTH, 82, [
         ui.label("StartText", "Play selected cartridge", lp=ui.CENTER(), color=BLACK, size=35)
     ], primary=True)
     return ui.stack("SystemLibrary", [
         ui.panel("SystemHeading", [
-            show_when(heading(f"SystemTitle{i}", title), ui.PAGE(), FIRST_LIBRARY_PAGE + i)
+            ui.label(f"SystemTitle{i}", title, lp=ui.CENTER(WIDTH, 76), size=43, color=INK, halign="LEFT",
+                     binding=ui.bind_alpha(ui.INT(1), {i: 100, i + len(SYSTEMS): 100}, default=0))
             for i, title in enumerate(SYSTEMS)
         ], ui.LP(WIDTH, 76)),
         ui.panel("Range", [ui.rect("RangeTint", BLACK, radius=18, alpha=72),
@@ -300,17 +345,13 @@ def system_library():
             ui.button("DIGAMMA_NEXT", "Next", 244, 72, size=28, radius=18),
             ui.button("DIGAMMA_REFRESH", "Refresh", 244, 72, size=28, radius=18)),
         *(cartridge(index) for index in range(ROW_COUNT)),
-        show_when(row("StartRow", start), ui.INT(1), 1),
+        show_when(row("StartRow", start), ui.INT(1), len(SYSTEMS), "GREATER_EQUAL"),
     ], ui.LP(), padding=13)
 
 
 @app.page(PLAY_PAGE)
 def play():
     return ui.panel("GameplayPlaceholder", [], ui.FILL())
-
-
-for page in range(FIRST_LIBRARY_PAGE, FIRST_LIBRARY_PAGE + len(SYSTEMS)):
-    app.page(page)(system_library)
 
 
 if __name__ == "__main__":

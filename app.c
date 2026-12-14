@@ -60,13 +60,6 @@ static const char *const setting_labels[PREF_COUNT][4] = {
     [AUDIO_ROUTE] = {"Output · PS5", "Output · FruityMusic"},
 };
 
-/* The compat17 layout fits the settings picker on the library page. */
-static const enum preference compat_options[] = {
-    THEME, SCALE, VIDEO, BUTTONS, SPEED, VOLUME, MUTE, AUDIO_ROUTE,
-};
-enum { COMPAT_OPTIONS = sizeof compat_options / sizeof *compat_options };
-static int compat_option;
-
 struct shelf {
     size_t items[DIGAMMA_ROM_LIMIT], count, first;
     char selected[DIGAMMA_ROM_KEY_MAX + 1];
@@ -119,7 +112,7 @@ static void set_notice(const char *message)
 {
     snprintf(phone.notice, sizeof phone.notice, "%s", message);
     phone_text(5, message[0] ? phone.notice : " ");
-    if (!digamma_classic || phone.page == HOME || phone.page == PLAY)
+    if (!digamma_classic || phone.page == HOME || phone.page == PLAY || phone.page == SETTINGS)
         phone_int(digamma_classic ? 0 : 4, message[0] != 0);
 }
 
@@ -179,8 +172,6 @@ static void update_layout(void)
     phone_int(2, (int32_t)mode);
 }
 
-static void show_compat_option(void);
-
 static void show_shelves(void)
 {
     const char *resume = phone.loaded[0] ? phone.loaded : phone.recent;
@@ -188,7 +179,6 @@ static void show_shelves(void)
         phone_int(0, phone.notice[0] != 0);
         phone_int(1, *resume != 0);
         if (*resume) show_name(0, resume, "Quick Resume · ");
-        show_compat_option();
         return;
     }
     for (int i = 0; i < DIGAMMA_SECTION_COUNT; ++i) {
@@ -206,33 +196,6 @@ static unsigned volume(void)
 }
 
 static unsigned speed(void) { return 2u << phone.settings[SPEED]; }
-
-static void show_compat_option(void)
-{
-    static const char *const labels[PREF_COUNT] = {
-        [THEME] = "Game skin", [SCALE] = "Scale", [VIDEO] = "Video",
-        [BUTTONS] = "Buttons", [SPEED] = "Fast-forward", [VOLUME] = "Volume",
-        [MUTE] = "Game audio", [AUDIO_ROUTE] = "Audio output",
-    };
-    enum preference option = compat_options[compat_option];
-    char text[96];
-    snprintf(text, sizeof text, "%d / %d     %s", compat_option + 1, COMPAT_OPTIONS, labels[option]);
-    phone_text(1, text);
-    unsigned value = phone.settings[option];
-    if (option == THEME) phone_text(2, value < BUILTINS ? skin_names[value] : ps5_skin_name(value - BUILTINS));
-    else if (option == SPEED || option == VOLUME) {
-        if (option == SPEED) snprintf(text, sizeof text, "%ux", speed());
-        else snprintf(text, sizeof text, "%u%%", volume());
-        phone_text(2, text);
-    } else {
-        const char *label = setting_labels[option][value];
-        const char *separator = strstr(label, " · ");
-        phone_text(2, separator ? separator + strlen(" · ") : label);
-    }
-    snprintf(text, sizeof text, "Left / right   Choose a setting, then its value~n~Hold %s in a game for controls and tools",
-             phone.settings[BUTTONS] & 2 ? "L2" : "L1");
-    phone_text(3, text);
-}
 
 static void set_wallpaper(void)
 {
@@ -290,6 +253,18 @@ static void show_settings(void)
     char text[320];
     unsigned i = phone.settings[THEME];
     const char *name = i < BUILTINS ? skin_names[i] : ps5_skin_name(i - BUILTINS);
+    if (digamma_classic) {
+        /* Six text slots, including notices in slot 5. Three short choices
+         * share INT(1) with the static labels in compat_layout.settings_page. */
+        phone_text(0, name);
+        for (int k = SCALE; k <= BUTTONS; ++k)
+            phone_text(k, setting_labels[k][phone.settings[k]]);
+        snprintf(text, sizeof text, "Volume · %u%%", volume());
+        phone_text(4, text);
+        phone_int(0, phone.notice[0] != 0);
+        phone_int(1, phone.settings[SPEED] * 4 + phone.settings[MUTE] * 2 + phone.settings[AUDIO_ROUTE]);
+        return;
+    }
     snprintf(text, sizeof text, "Game skin · %s", name);
     phone_text(0, text);
     for (int k = SCALE; k <= MUTE; ++k)
@@ -316,8 +291,14 @@ static void show_cartridges(void)
         show_name((int)i, name, name[0] && !strcmp(name, shelf->selected) ? "> " : "");
     }
     phone_int(0, (int32_t)rows);
-    phone_int(1, shelf->selected[0] != '\0');
-    if (!digamma_classic) phone_text(7, system_titles[phone.section]);
+    int selected = shelf->selected[0] != '\0';
+    if (digamma_classic) {
+        /* The shared browser uses 0..5 for titles, 6..11 when Play is available. */
+        phone_int(1, phone.section + DIGAMMA_SECTION_COUNT * selected);
+    } else {
+        phone_int(1, selected);
+        phone_text(7, system_titles[phone.section]);
+    }
     if (phone.notice[0]) return;
 
     char text[96];
@@ -537,7 +518,7 @@ static void enter_page(int next)
     if (next == HOME) {
         show_shelves();
     } else if (next == SETTINGS) {
-        refresh_skins(1);
+        if (!FIXED_SKINS) refresh_skins(1);
         show_settings();
     } else if (next == PLAY) {
         if (previous != PLAY) play.back_page = previous;
@@ -856,12 +837,9 @@ static void present_frame(double now)
 
 void app_tick(double now)
 {
-    if ((phone.page == SETTINGS || (digamma_hd && phone.page == HOME)) && now >= phone.next_scan) {
+    if (phone.page == SETTINGS && !FIXED_SKINS && now >= phone.next_scan) {
         phone.next_scan = now + 1;
-        if (refresh_skins(0)) {
-            if (digamma_hd) show_compat_option();
-            else show_settings();
-        }
+        if (refresh_skins(0)) show_settings();
     }
     if (phone.page != PLAY) return;
     /* keep_circle leaves Back to the app. Even an unreadable ROM or a host
@@ -1034,27 +1012,49 @@ void app_tick(double now)
 }
 
 #ifdef DIGAMMA_DUAL
-enum { EV_DIGAMMA_OPTION = APP_NEVENTS, EV_DIGAMMA_ADJUST };
+/* compat17 has eight host pages. Track the focused system separately so
+ * six system tiles can open one browser without losing their own shelves. */
+enum {
+    EV_DIGAMMA_SYS0 = APP_NEVENTS, EV_DIGAMMA_SYS1, EV_DIGAMMA_SYS2,
+    EV_DIGAMMA_SYS3, EV_DIGAMMA_SYS4, EV_DIGAMMA_SYS5,
+};
+_Static_assert(EV_DIGAMMA_SYS5 - EV_DIGAMMA_SYS0 + 1 == DIGAMMA_SECTION_COUNT, "System tiles");
 #include "compat/actions.h"
 
 void classic_event(int event)
 {
+    static int focused_system;
     if (event >= PHONE_EV_PAGE(0)) {
-        if (event < PHONE_EV_PAGE(SETTINGS)) app_event(event);
+        switch (event) {
+        case PHONE_EV_PAGE(0):
+            focused_system = 0;
+            app_event(PHONE_EV_PAGE(HOME));
+            break;
+        case PHONE_EV_PAGE(1):
+            app_event(PHONE_EV_PAGE(PLAY));
+            break;
+        case PHONE_EV_PAGE(2):
+            /* Circle from Play returns to the cartridge's system. */
+            app_event(PHONE_EV_PAGE(FIRST_LIBRARY + (phone.page == PLAY ? (int)phone.section : focused_system)));
+            break;
+        case PHONE_EV_PAGE(3):
+            app_event(PHONE_EV_PAGE(SETTINGS));
+            break;
+        }
         return;
     }
-    int left = PHONE_EV_IS_LEFT(event);
     unsigned id = event & ~PHONE_EV_LEFT;
     if (id >= sizeof compat_actions / sizeof *compat_actions) return;
     int action = compat_actions[id];
-    if (action == EV_DIGAMMA_OPTION || action == EV_DIGAMMA_ADJUST) {
-        if (phone.page != HOME) return;
-        int step = left ? -1 : 1;
-        if (action == EV_DIGAMMA_OPTION)
-            compat_option = (compat_option + COMPAT_OPTIONS + step) % COMPAT_OPTIONS;
-        else change_preference(compat_options[compat_option], step);
-        show_compat_option();
-    } else if (!left) app_event(action);
+    if (action >= EV_DIGAMMA_SYS0 && action <= EV_DIGAMMA_SYS5) {
+        if (phone.page == HOME) focused_system = action - EV_DIGAMMA_SYS0;
+        return;
+    }
+    if (PHONE_EV_IS_LEFT(event)) {
+        if (phone.page != SETTINGS) return;
+        action |= PHONE_EV_LEFT;
+    }
+    app_event(action);
 }
 #endif
 

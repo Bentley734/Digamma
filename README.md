@@ -1,22 +1,24 @@
 <img align="right" width="80" height="80" alt="Digamma palm icon" src="icon.png">
 
-# Digamma for PS5 · v0.4.4
+# Digamma for PS5 · v0.4.5
 
-**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.4/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.4/Digamma-PS5-v0.4.4.zip) · [Windows version](https://github.com/Bentley734/Digamma-PC)
+**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.5/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.5/Digamma-PS5-v0.4.5.zip) · [Windows version](https://github.com/Bentley734/Digamma-PC)
 
 Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. The same app works with **FruitBasket compat17**, **compat17 HD** and [upstream FruitBasket 0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9). It reads `/data/fruitbasket/phoned/version` once at startup and loads one phone interface. The same ROMs, battery saves, manual states and Quick Resume work across all three. Simulated phone tests passed. Console rendering, speed and audio still need a hardware check.
 
-| compat17 HD settings | compat17 HD gameplay | Upstream library | Upstream Game tools |
+| Cartridge library | Settings | Game Boy Color | Rayquaza SP |
 | :---: | :---: | :---: | :---: |
-| ![Game skin selected directly below Refresh](docs/ps5/ps5-compat17-settings.png) | ![Game Boy Color demo with Pocket Black](docs/ps5/ps5-compat17-hd.png) | ![Quick Resume and six systems](docs/ps5/ps5-library.png) | ![Save slot preview, volume and speed](docs/ps5/ps5-game-tools.png) |
+| ![Settings beside Refresh](docs/ps5/ps5-compat17-home.png) | ![Eight settings with Rayquaza SP highlighted](docs/ps5/ps5-compat17-settings.png) | ![Game Boy Color demo selected in the cartridge browser](docs/ps5/ps5-compat17-browser.png) | ![Game Boy Color demo in the SP screen](docs/ps5/ps5-compat17-play.png) |
 
-*FruitBasket SDK previews of the PS5 app using demo data. [See upstream Settings](docs/ps5/ps5-settings.png).*
+*FruitBasket SDK previews of compat17 HD using demo data.*
 
-## What changed
+## What changed in v0.4.5
 
-- On compat17 and compat17 HD, press **Down** from **Refresh** to choose a setting, then **Down** again to edit its value. Use **Left / Right** on either row. On upstream, open **Settings** beside **Refresh**.
-- The gameplay backdrop stays hidden while the library opens on compat17. The new palm icon matches FruitBasket at 256 × 256 on the launcher and 128 × 128 in the app list.
-- Each cartridge gets three manual save slots and an automatic Quick Resume slot. Game tools also let you change Digamma’s volume and fast-forward speed. **R2** stays with GTA VI.
+**Settings** now opens its own page on compat17 and compat17 HD. Select it beside **Refresh**, just like on upstream. All eight options appear together, starting with **Game skin**. Your existing preferences carry over.
+
+The six system buttons now open a shared cartridge browser. Each system keeps its own selected cartridge and list position while Digamma is running. **Circle** returns from Settings or the browser to the library.
+
+[Compat17 HD gameplay](docs/ps5/ps5-compat17-hd.png) · [Upstream library](docs/ps5/ps5-library.png) · [Upstream Settings](docs/ps5/ps5-settings.png) · [Upstream Game tools](docs/ps5/ps5-game-tools.png)
 
 ## Install or upgrade
 
@@ -30,13 +32,13 @@ If you switch hosts, restart Digamma after the new host is running. If the versi
 
 ### Checking startup
 
-The first screen should show **Cartridge library** with six systems, even with no ROMs installed. With HD, `/data/fruitbasket/phoned/version` should read `0.1-compat17-live-hd`. Check the latest launch in `/data/fruitbasket/apps/digamma/digamma.log` for `Digamma 0.4.4, phone interface compat17 HD` (or `compat17` on the original host), `Compat17 library ready` and `screen delivered`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from that session. Leave your saves and settings in place.
+The first screen should show **Cartridge library** with six systems, even with no ROMs installed. With HD, `/data/fruitbasket/phoned/version` should read `0.1-compat17-live-hd`. Check the latest launch in `/data/fruitbasket/apps/digamma/digamma.log` for `Digamma 0.4.5, phone interface compat17 HD` (or `compat17` on the original host), `Compat17 library ready` and `screen delivered`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from that session. Leave your saves and settings in place.
 
 Digamma recognizes `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/` and `roms/Genesis/`, plus older flat libraries in `roms/`. The game runs at its cartridge rate and the phone displays up to 30 pictures per second.
 
 ## Compat17 controls and settings
 
-- On the library page, press **Down** from **Refresh**. Use **Left / Right** to choose a setting. Press **Down** again and use **Left / Right** to change it. **Up** returns to the setting name.
+- Highlight **Settings** beside **Refresh** and press **Cross**. Use **Up / Down** to select a row and **Left / Right** to change its value. Changes save automatically. Press **Circle** to return to the library.
 - Hold **L1** until the guide appears. With the L1/R1 shoulders profile, hold **L2** instead. While the guide is visible, tap **Triangle** for Game tools or hold **Triangle** for fast-forward. Release Triangle to restore normal speed and audio. Triangle retains its regular cartridge action outside the guide.
 - **Triangle** cancels a confirmation or resumes play in Game tools. **Circle** always goes back on compat17. This host does not send R3 or Circle to Digamma. The other cartridge buttons work as described below.
 - Game tools show the selected slot and timestamp. This layout uses the available picture slots for gameplay and skins.
@@ -74,7 +76,7 @@ Continue to save in the game. Battery saves stay in `saves/`. PS5 snapshots in `
 
 **Compat17 HD and upstream** share the same selection, including PNG filenames. The 17 choices include 15 control panels at 384 × 384, Rayquaza SP at 256 × 456 and Plain. Only the artwork changes resolution. The game keeps its aspect ratio.
 
-On compat17 HD, go to **Settings** under the system list. Choose **Game skin** in the first row and change it with left or right on the second row. The name appears here and the artwork appears during play. Upstream includes previews in **Settings → Game skin** and has a separate **Menu style** choice for iPhone, Liquid Glass, Golden Hour or Vice Pink, each with a dark variant.
+On compat17 HD, open **Settings** beside **Refresh**. The first row is **Game skin**. Press **Left / Right** to choose a skin. The name appears here and the artwork appears during play. Upstream includes previews in **Settings → Game skin** and has a separate **Menu style** choice for iPhone, Liquid Glass, Golden Hour or Vice Pink, each with a dark variant.
 
 **Original compat17** offers Pocket Black and Atomic Pink with 256 × 128 control panels, plus Plain. Digamma stores this choice separately in `compat17-theme`.
 

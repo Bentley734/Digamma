@@ -188,9 +188,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.4",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.5",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Fix Settings navigation, refresh the palm icon and support all skins on compat17 HD",
+    changes="Dedicated Settings page with eight controls on compat17 and compat17 HD",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 

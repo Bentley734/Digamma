@@ -93,12 +93,14 @@ def main():
         counts = _binding_limit(tree)
         assert max(counts.values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.4"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.5"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
+        options = ["THEME", "SCALING", "OUTPUT", "BUTTONS", "SPEED", "VOLUME", "AUDIO", "AUDIO_ROUTE"]
         assert re.findall(r"EV_DIGAMMA_(\w+)", header) == [
-            "REFRESH", "OPTION", "ADJUST", "PREV", "NEXT", "CART0", "CART1", "CART2", "CART3", "CART4"]
+            *(f"SYS{i}" for i in range(6)), "REFRESH", "PREV", "NEXT",
+            *(f"CART{i}" for i in range(5)), *options]
         pictures = (target / "pictures.h").read_text(encoding="ascii")
         # Check the packed icon itself, including compat17's shared live slot.
         source_icon = str(ROOT / "icon.png")
@@ -182,61 +184,74 @@ def main():
         assert visible(canvas, {}) == {"GameplayCanvas"}
         assert not values(canvas, "HashParameter") and "focusable" not in values(canvas, "Name")
         assert values(widget("back1"), "HashParameter") == ["PAGE_UP"]
-        assert all(values(widget(f"back{i}"), "HashParameter") == ["PAGE_0"] for i in range(2, 8))
+        assert all(values(widget(f"back{i}"), "HashParameter") == ["PAGE_0"] for i in (2, 3))
 
-        home, library = widget("SV_Options_P0"), widget("SV_Options_P2")
+        home, library, settings = (widget(f"SV_Options_P{i}") for i in (0, 2, 3))
         systems = ("Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis")
-        for page in range(8):
+        for page in range(4):
             # A page change and a mode update may arrive in either order.
             # Include all-zero app fields and a stale, acknowledged skin.
             for mode in (0, 119, 120, 133, 169, 171, 193):
                 state = {ui.PAGE(): page, ui.INT(0): int(bool(mode)), ui.INT(1): 2 if mode else 0, ui.INT(2): mode}
                 shown = visible(grid, state)
                 assert ("SV_Options_P0" in shown) == (page == 0)
-                assert ("SV_Options_P2" in shown) == (page >= 2)
+                assert ("SV_Options_P2" in shown) == (page == 2)
+                assert ("SV_Options_P3" in shown) == ("SettingsHeading" in shown) == (page == 3)
                 assert ("GameplayBlack" in shown) == ("HudActive" in shown) == (page == 1 and mode >= 120)
                 if page != 1:
                     assert visible(canvas, state) == {"GameplayCanvas"}
                     if page == 0:
-                        assert {"LibraryHeading", "SettingsHeading", "System0_P0", "System5_P0"} <= shown
-                    else:
+                        assert {"LibraryHeading", "OpenSettings_P0", "System0_P0", "System5_P0"} <= shown
+                    elif page == 2:
                         assert {"SystemHeading", "BTN_DIGAMMA_PREV_P2", "BTN_DIGAMMA_NEXT_P2"} <= shown
-            if page >= 2:
-                i = page - 2
-                assert {n for n in shown if n.startswith("SystemTitle")} == {f"SystemTitle{i}"}
-                assert values(widget(f"SystemTitle{i}"), "RawText") == [systems[i]]
-                tile = widget(f"System{i}_P0")
-                assert values(tile, "HashParameter") == [f"PAGE_{page}"]
-                assert values(tile, "RawText") == [systems[i]]
+                    else:
+                        assert ("SettingsNotice" in shown) == bool(mode)
+                        assert all(f"BTN_DIGAMMA_{event}_P3" in shown for event in options)
 
-        assert values(home, "HashParameter") == [
-            *(f"PAGE_{i}" for i in range(1, 8)), "DIGAMMA_REFRESH",
-            "DIGAMMA_OPTION", "DIGAMMA_OPTION", "DIGAMMA_ADJUST", "DIGAMMA_ADJUST",
-        ]
-        # Down from Refresh must reach both Settings controls in sequence.
-        rows = kids(kid(widget("SP_Options_P0"), "Children"), "Item")
-        groups = [text(kid(row, "Name")) for row in rows if kids(row, "BehaviorSet")]
-        assert groups[-3:] == ["LibraryActions_P0", "Nav_DIGAMMA_OPTION_P0", "Nav_DIGAMMA_ADJUST_P0"]
+        assert values(widget("LibraryActions_P0"), "HashParameter") == ["PAGE_3", "DIGAMMA_REFRESH"]
+        assert values(widget("OpenSettings_P0"), "RawText") == ["Settings"]
+        assert "adjust" not in values(home, "Name")
         caption(home, "ResumeTitle", 0)
-        caption(home, "SettingsHelp", 3)
         caption(home, "LibraryNoticeText", 5)
-        for slot, event in enumerate(("DIGAMMA_OPTION", "DIGAMMA_ADJUST"), 1):
-            button = widget(f"BTN_{event}_P0")
-            caption(button, "SettingValue", slot)
+        caption(settings, "SettingsNoticeText", 5)
+        for i, title in enumerate(systems):
+            tile = widget(f"System{i}_P0")
+            assert values(tile, "HashParameter") == [f"DIGAMMA_SYS{i}", "PAGE_2"]
+            assert values(tile, "RawText") == values(widget(f"SystemTitle{i}"), "RawText") == [title]
+            for selected in (False, True):
+                shown = visible(library, {ui.PAGE(): 2, ui.INT(1): i + 6 * selected})
+                assert {n for n in shown if n.startswith("SystemTitle")} == {f"SystemTitle{i}"}
+                assert ("StartGame_P2" in shown) == selected
+
+        rows = kids(kid(widget("SP_Options_P3"), "Children"), "Item")
+        groups = [text(kid(row, "Name")) for row in rows if kids(row, "BehaviorSet")]
+        assert groups == [f"Nav_DIGAMMA_{event}_P3" for event in options]
+        assert "setFocus" in values(widget(groups[0]), "Name")
+        slots = {"THEME": 0, "SCALING": 1, "OUTPUT": 2, "BUTTONS": 3, "VOLUME": 4}
+        for key in options:
+            event = "DIGAMMA_" + key
+            button = widget(f"BTN_{event}_P3")
+            if key in slots:
+                caption(button, "SettingValue", slots[key])
+            assert values(button, "HashParameter") == [event, event]
             # A focusable outside a navigable group can be skipped by the D-pad.
-            group = widget(f"Nav_{event}_P0")
+            group = widget(f"Nav_{event}_P3")
             assert kids(kid(group, "Children"), "Item") == [button]
             assert "navigable" in values(kid(group, "BehaviorSet"), "Name")
             assert not any("WRAPPING_X" in flag for flag in values(group, "Flags"))
             gate = kid(kid(kid(button, "BindingSet"), "LinkRequests"), "Item")
             assert values(gate, "Path") == ["BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE()]
-            assert attribute(kid(kid(gate, "Converter"), "TargetValue"), "value") == 0
+            assert attribute(kid(kid(gate, "Converter"), "TargetValue"), "value") == 3
             assert "adjust" in values(button, "Name") and "selectable" in values(button, "Name")
+        # Exactly one speed, one mute state and one output are visible.
+        for state in range(12):
+            shown = visible(settings, {ui.PAGE(): 3, ui.INT(1): state})
+            assert {n for n in shown if n.startswith("DIGAMMA_") and n[-1].isdigit()} == {
+                f"DIGAMMA_SPEED_{state // 4}", f"DIGAMMA_AUDIO_{(state // 2) % 2}",
+                f"DIGAMMA_AUDIO_ROUTE_{state % 2}"}
         for flag in (0, 1):
             shown = visible(home, {ui.PAGE(): 0, ui.INT(0): flag, ui.INT(1): flag})
             assert ("ResumeGame_P0" in shown) == ("LibraryNotice" in shown) == bool(flag)
-            shown = visible(library, {ui.PAGE(): 2, ui.INT(1): flag})
-            assert ("StartGame_P2" in shown) == bool(flag)
         caption(library, "CartridgeRange", 5)
         carts = [f"DIGAMMA_CART{i}" for i in range(5)]
         assert values(library, "HashParameter") == [

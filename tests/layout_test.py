@@ -88,7 +88,7 @@ def main():
                        env={**os.environ, "FRUITBASKET": str(sdk)})
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.4"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.5"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
