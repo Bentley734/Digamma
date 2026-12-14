@@ -8,27 +8,52 @@ from PIL import Image
 PHONE_WIDTH = 864
 PHONE_HEIGHT = 1536
 TILE_SIZE = 128
-# Adjacent images cover at least one common 4x4 BC7 block. Use the same
-# origins for sampling and layout so fractional scaling cannot open a gap
-# or duplicate a row of artwork. Keep ps5_skins.c in sync for imported PNGs.
-TILE_STEP = TILE_SIZE - 4
-PANEL_SIZE = TILE_SIZE + 2 * TILE_STEP
-SP_WIDTH = TILE_SIZE + TILE_STEP
-SP_HEIGHT = SP_WIDTH * PHONE_HEIGHT // PHONE_WIDTH
-SP_ROWS = (0, 108, 212, SP_HEIGHT - TILE_SIZE)
-PAIR = (0, TILE_STEP)
-PANEL_ORIGINS = tuple((x * TILE_STEP, y * TILE_STEP) for y in range(3) for x in range(3))
-SP_ORIGINS = tuple((x, y) for y in SP_ROWS for x in PAIR)
+# Original full-resolution crops. SP rows overlap on BC7 block boundaries.
+SP_ROWS = (0, 112, 216, 328)
+PANEL_GRID = tuple((x * 288, 672 + y * 288, 288, 288) for y in range(3) for x in range(3))
+SP_GRID = tuple((x * 432, row * 432 // TILE_SIZE, 432, 432) for row in SP_ROWS for x in range(2))
+COMPAT_GRID = ((0, 768, 432, 768), (432, 768, 432, 768))
 
 
-def phone_grid(origins, width, top=0):
-    scale = PHONE_WIDTH / width
-    return tuple((x * scale, top + y * scale, TILE_SIZE * scale) for x, y in origins)
+def skin_layer(prefix, textures, grid, states, *, preview=False):
+    """Cover fractional gaps underneath the original tiles using the same texture slots."""
+    from phonekit import ui
+    from phonekit.game import kid
 
+    def image(name, texture, x, y, w, h):
+        layout = ui.LP(w, h, ha="HALIGN_LEFT", m=(x, y, 0, 0))
+        tile = ui.image(name, texture, layout)
+        if w != h:
+            # The original compat17 SDK predates ui.image(fill=True).
+            kid(tile, "SpecializedLayoutParams")[3].append(ui.V("Stretch", "FILL"))
+        return tile
 
-PANEL_GRID = phone_grid(PANEL_ORIGINS, PANEL_SIZE, PHONE_HEIGHT - PHONE_WIDTH)
-SP_GRID = phone_grid(SP_ORIGINS, SP_WIDTH)
-COMPAT_GRID = phone_grid(((x, 0) for x in PAIR), SP_WIDTH, PHONE_HEIGHT // 2)
+    backing, front = [], []
+    # Four phone units span a full pixel even at a quarter-size phone.
+    # Apply this after preview scaling. Only the backing may stretch.
+    pad = 4
+    for i, (x, y, w, h) in enumerate(grid):
+        if preview:
+            x, y, w, h = 564 + x / 6, 8 + y / 6, w / 6, h / 6
+        name = prefix + str(i)
+        front.append(image(name, textures[i], x, y, w, h))
+        if grid == PANEL_GRID:
+            # The middle column and row cover all four joins and their crossings.
+            dx = pad if i % 3 == 1 else 0
+            dy = pad if i // 3 == 1 else 0
+            if dx or dy:
+                backing.append(image("Under" + name, textures[i], x-dx, y-dy, w+2*dx, h+2*dy))
+        elif i % 2 == 0:
+            # SP and classic only need coverage across the center line.
+            backing.append(image("Under" + name, textures[i], x, y, w+pad, h))
+
+    # One alpha binding keeps the two passes synchronized and stays under
+    # the phone's 32-binding limit. All pictures stay initialized at startup.
+    layer = ui.panel("Deck" + prefix, backing + front, ui.FILL(),
+                     binding=ui.bind_alpha(ui.INT(2), states, default=0))
+    layer[3].insert(2, ui.AI("Alpha", 0))
+    return layer
+
 
 ROOT = Path(__file__).resolve().parent
 PHONE_ICON = str(ROOT / "icon.png")
@@ -57,9 +82,8 @@ def lower_panel(name, size):
 def compat_skin_pieces(name):
     # Compat17 paints exactly two square tiles. Split the lower half of
     # the screen vertically, compensating for each portrait box at draw time.
-    height = SP_WIDTH * (PHONE_HEIGHT // 2) // PHONE_WIDTH
-    image = lower_panel(name, (SP_WIDTH, height)).resize((SP_WIDTH, TILE_SIZE), Image.Resampling.LANCZOS)
-    return tuple(image.crop((x, 0, x + TILE_SIZE, TILE_SIZE)) for x in PAIR)
+    image = lower_panel(name, (256, 228)).resize((256, 128), Image.Resampling.LANCZOS)
+    return tuple(image.crop((x, 0, x + TILE_SIZE, TILE_SIZE)) for x in (0, TILE_SIZE))
 
 
 def skin_pieces(name):
@@ -73,11 +97,12 @@ def skin_pieces(name):
         image.paste(shell, (32, 0))
         if max(v for _, v in image.convert("RGB").crop((102, 108, 762, 548)).getextrema()) > 12:
             raise ValueError("Check the Rayquaza SP screen placement")
-        image = image.resize((SP_WIDTH, SP_HEIGHT), Image.Resampling.LANCZOS)
-        origins = SP_ORIGINS
+        # Three extra black rows complete the last BC7 block at the bottom.
+        image = image.crop((0, 0, PHONE_WIDTH, 1539)).resize((256, 456), Image.Resampling.LANCZOS)
+        origins = [(x, y) for y in SP_ROWS for x in (0, TILE_SIZE)]
     else:
-        image = lower_panel(name, (PANEL_SIZE, PANEL_SIZE))
-        origins = PANEL_ORIGINS
+        image = lower_panel(name, (384, 384))
+        origins = [(x, y) for y in (0, 128, 256) for x in (0, 128, 256)]
     tiles = [image.crop((x, y, x + TILE_SIZE, y + TILE_SIZE)) for x, y in origins]
     if len(tiles) < len(PANEL_GRID):
         tiles.append(Image.new("RGBA", (TILE_SIZE, TILE_SIZE), "black"))

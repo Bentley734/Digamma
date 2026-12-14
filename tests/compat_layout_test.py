@@ -98,7 +98,7 @@ def main():
         counts = _binding_limit(tree)
         assert max(counts.values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.6"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.7"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
@@ -144,8 +144,8 @@ def main():
             else:
                 assert host_keys in (keys[1:5], keys[1:])
         tile_names = [f"Shell0_{i}" for i in range(9)] if hd else ["Shell0_0", "Shell0_1", "Shell1_0", "Shell1_1"]
-        check_skin_grid(widget, geometry, "Shell0_", legacy=not hd)
-        check_skin_grid(widget, geometry, "Shell1_", sp=hd, legacy=not hd)
+        decks = [check_skin_grid(widget, geometry, "Shell0_", legacy=not hd),
+                 check_skin_grid(widget, geometry, "Shell1_", sp=hd, legacy=not hd), set()]
         for index, name in enumerate(("FitPlain", *tile_names)):
             key = picture.key(texture(widget(name)))
             side = 256 if index == 0 else 128
@@ -179,10 +179,14 @@ def main():
                 assert attribute(widget(prefix + suffix), "Visible") is False
         textures = widget("GameplayTextures")
         assert attribute(textures, "Visible", True) and attribute(textures, "Alpha") == 0
-        for image in kids(kid(textures, "Children"), "Item"):
-            assert attribute(image, "Alpha") == 0 and attribute(image, "Visible", True)
-            assert values(image, "Path") == ["Alpha", ui.INT(2)]
-            assert texture(image)
+        for layer in kids(kid(textures, "Children"), "Item"):
+            assert attribute(layer, "Alpha") == 0 and attribute(layer, "Visible", True)
+            assert values(layer, "Path") == ["Alpha", ui.INT(2)]
+            if text(kid(layer, "Name")).startswith("DeckShell"):
+                for tile in kids(kid(layer, "Children"), "Item"):
+                    assert texture(tile) and attribute(tile, "Visible", True)
+            else:
+                assert texture(layer)
         assert visible(canvas, {}) == {"GameplayCanvas"}
         assert not values(canvas, "HashParameter") and "focusable" not in values(canvas, "Name")
         assert values(widget("back1"), "HashParameter") == ["PAGE_UP"]
@@ -269,7 +273,7 @@ def main():
         # acknowledgement. Show the shell only after the host has painted it.
         def layers(mode):
             names = visible(canvas, {ui.PAGE(): 1, ui.INT(2): mode})
-            return {name for name in names if name.startswith(("Integer", "Fit", "Shell"))}
+            return {name for name in names if name.startswith(("Integer", "Fit", "Shell", "UnderShell", "DeckShell"))}
 
         assert not layers(0) and not layers(120)
         waiting = visible(canvas, {ui.PAGE(): 1, ui.INT(0): 1, ui.INT(1): 0, ui.INT(2): 120})
@@ -288,9 +292,7 @@ def main():
                 assert not values(kid(widget(frame), "SpecializedLayoutParams"), "Stretch")
                 assert picture.key(texture(widget(frame))) == keys[0]
                 assert layers(mode) == {frame} and not layers(mode - 1)
-                tile_count = (8 if sp else 9) if hd else 2
-                expected = {f"Shell{theme}_{i}" for i in range(tile_count)} if theme < 2 else set()
-                assert layers(mode + 36) == expected | {frame}
+                assert layers(mode + 36) == decks[theme] | {frame}
         for overlay in (0, 1, 2):
             for notice in (0, 1):
                 shown = visible(canvas, {ui.PAGE(): 1, ui.INT(0): notice, ui.INT(1): overlay, ui.INT(2): 169})

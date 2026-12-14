@@ -11,7 +11,7 @@ from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, text
 
 from theme_art import (PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, COMPAT_GRID, PANEL_GRID, SP_GRID,
-                       compat_skin_pieces, skin_pieces)
+                       compat_skin_pieces, skin_layer, skin_pieces)
 
 
 HD = False
@@ -85,11 +85,8 @@ def page_tile(name, page, width, height, children, *, primary=False, highlighted
     )
 
 
-def gameplay_image(name, texture, layout, states, *, fill=False):
+def gameplay_image(name, texture, layout, states):
     image = ui.image(name, texture, layout, binding=ui.bind_alpha(ui.INT(2), states, default=0))
-    if fill:
-        # compat17 predates ui.image(fill=True). Restore the packed tile's aspect ratio.
-        kid(image, "SpecializedLayoutParams")[3].append(ui.V("Stretch", "FILL"))
     image[3].insert(2, ui.AI("Alpha", 0))
     return image
 
@@ -141,21 +138,16 @@ def shell_images():
     if HD:
         for shape, grid, scales in ((0, PANEL_GRID, (2, 3, 4, 5)), (1, SP_GRID, (1, 2, 3, 5))):
             states = frame_states((shape,), scales, ready=(1,))
-            for i, (x, y, side) in enumerate(grid):
-                layout = ui.LP(side, side, ha="HALIGN_LEFT", m=(x, y, 0, 0))
-                yield gameplay_image(f"Shell{shape}_{i}", skin_tiles[i], layout, states)
-        return
-    for theme, pair in enumerate(skin_tiles):
-        states = frame_states((theme,), range(2, 6), ready=(1,))
-        for i, tile in enumerate(pair):
-            x, y, width = COMPAT_GRID[i]
-            layout = ui.LP(width, PHONE_HEIGHT // 2, ha="HALIGN_LEFT", m=(x, y, 0, 0))
-            yield gameplay_image(f"Shell{theme}_{i}", tile, layout, states, fill=True)
+            yield skin_layer(f"Shell{shape}_", skin_tiles, grid, states)
+    else:
+        for theme, pair in enumerate(skin_tiles):
+            states = frame_states((theme,), range(2, 6), ready=(1,))
+            yield skin_layer(f"Shell{theme}_", pair, COMPAT_GRID, states)
 
 
 def gameplay_textures():
-    # Texture parents must stay visible at creation. Set each image's own alpha
-    # from the mode, then suppress stale frames when navigating away from Play.
+    # Keep images initialized during page transitions. Each skin group
+    # and live frame has its own mode gate beneath the Play page gate.
     images = list(shell_images())
     groups = [("Themed", (0,) if HD else (0, 1), 389, 826, (2, 3, 4, 5)),
               ("Plain", (2,), PHONE_HEIGHT // 2, 856, (2, 3, 4, 5))]
@@ -208,9 +200,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.6",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.7",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Overlap controller skin tiles to prevent seams when the phone scales",
+    changes="Restore full-resolution skins and cover seams behind the original artwork",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 

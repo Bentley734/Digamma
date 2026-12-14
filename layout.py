@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
 from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, text
 
-from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, skin_pieces, write_art
+from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, skin_layer, skin_pieces, write_art
 from ps5_wallpaper import wallpaper
 
 
@@ -129,17 +129,7 @@ def shell_images(preview=False):
     for group, grid, base, shape in (("", PANEL_GRID, 100, 1), ("SP", SP_GRID, 110, 2)):
         states = {shape: 100} if preview else {base+n: 100 for n in range(6)}
         prefix = ("SkinPreview" if preview else "Shell") + group
-        tiles = []
-        for i, (x, y, side) in enumerate(grid):
-            if preview:
-                x, y, side = 564 + x / 6, 8 + y / 6, side / 6
-            tiles.append(ui.image(f"{prefix}{i}", skin_tiles[i], ui.LP(side, side, ha="HALIGN_LEFT", m=(x, y, 0, 0))))
-        # A single alpha binding per whole skin avoids the phone's limit of
-        # 32 bindings to any one value. Keep every texture initialized.
-        layer = ui.panel(f"Deck{prefix}", tiles, ui.FILL(),
-                         binding=ui.bind_alpha(ui.INT(2), states, default=0))
-        layer[3].insert(2, ui.AI("Alpha", 0))
-        yield layer
+        yield skin_layer(prefix, skin_tiles, grid, states, preview=preview)
 
 
 def gameplay_canvas():
@@ -188,9 +178,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.6",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.7",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Overlap controller skin tiles to prevent seams when the phone scales",
+    changes="Restore full-resolution skins and cover seams behind the original artwork",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 

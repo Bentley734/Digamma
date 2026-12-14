@@ -29,11 +29,8 @@ enum { MAX_FILE = 32 * 1024 * 1024, MAX_PIXELS = 16 * 1024 * 1024 };
 #include "vendor/stb_image.h"
 
 /* Reserve the first 17 one-byte indices for the bundled artwork. */
-/* Match theme_art.py. Each seam repeats at least one complete BC7 block
- * from the same normalized image, including the corners of the grid. */
-enum { MAX_CUSTOM = 256 - 17, SIDE = 128, STEP = SIDE - 4,
-       PANEL = 2 * STEP + SIDE, PANEL_LIMIT = PANEL * 7 / 8,
-       SP_WIDTH = STEP + SIDE, SP_HEIGHT = SP_WIDTH * 16 / 9 };
+enum { MAX_CUSTOM = 256 - 17, SIDE = 128, PANEL = 3 * SIDE, PANEL_LIMIT = 336,
+       SP_WIDTH = 2 * SIDE, SP_HEIGHT = 456 };
 _Static_assert(PANEL * PANEL >= SP_WIDTH * SP_HEIGHT, "Both layouts must fit in the panel buffer");
 struct skin {
     char name[256], suffix[5];
@@ -280,7 +277,7 @@ static int normalize(uint8_t *texture, const uint8_t *image, int width, int heig
     struct rect ink = ink_bounds(image, width, height);
     if (ink.w < 16 || ink.h < 16) return -1;
     if (ink.h * 5 <= ink.w * 6) {
-        /* The bottom 864 phone pixels start at y=672. Leave at least 47
+        /* The bottom 864 phone pixels start at y=672. Leave at least 48
          * texture rows clear so the controls start at or below y=780. */
         int cols = PANEL, rows = (ink.h * PANEL + width / 2) / width;
         if (rows < 1) return -1;
@@ -298,7 +295,7 @@ static int normalize(uint8_t *texture, const uint8_t *image, int width, int heig
     const int y[] = {ink.y, lcd.y, lcd.y + lcd.h, ink.y + ink.h};
     /* 864x1536 phone: shell x=32..832, LCD x=102..762 and y=108..548.
      * Round the aperture outward to keep its edges clear of artwork. */
-    static const int tx[] = {9, 29, 223, 243}, ty[] = {0, 31, 160, SP_HEIGHT};
+    static const int tx[] = {9, 30, 226, 247}, ty[] = {0, 32, 163, SP_HEIGHT};
     for (int j = 0; j < 3; ++j)
         for (int i = 0; i < 3; ++i) {
             if (i == 1 && j == 1) continue;
@@ -325,15 +322,15 @@ int ps5_skin_decode(int index, uint8_t tiles[PS5_SKIN_TILES][16384])
     int type = texture ? normalize(texture, image, w, h) : -1;
     stbi_image_free(image);
     if (type >= 0) {
-        static const int sp_tops[] = {0, 108, 212, SP_HEIGHT - SIDE};
+        static const int sp_tops[] = {0, 112, 216, SP_HEIGHT - SIDE};
         int pitch = type ? SP_WIDTH : PANEL;
-        int cols = type ? 2 : 3;
+        int cols = pitch / SIDE;
         uint8_t *tile = texture + PANEL * PANEL * 4;
         for (int i = 0; i < PANEL * PANEL + SIDE * SIDE; ++i) texture[i * 4 + 3] = 255;
         if (type) digamma_encode_tile(tile, tiles[8]);
         for (int i = 0; i < (type ? 8 : PS5_SKIN_TILES); ++i) {
-            int x = (i % cols) * STEP;
-            int top = type ? sp_tops[i / cols] : (i / cols) * STEP;
+            int x = (i % cols) * SIDE;
+            int top = type ? sp_tops[i / cols] : (i / cols) * SIDE;
             for (int row = 0; row < SIDE; ++row)
                 memcpy(tile + 4 * row * SIDE, texture + 4 * ((top + row) * pitch + x), 4 * SIDE);
             digamma_encode_tile(tile, tiles[i]);

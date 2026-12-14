@@ -17,36 +17,75 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview=False):
-    """Check the packed tiles against the full phone rectangle, including shared edges."""
-    from phonekit.game import kid, text
+    """The original tiles stay at native positions. Only their backing images overlap."""
+    import numpy as np
+    from phonekit import ui
+    from phonekit.game import kid, kids, text
 
     if legacy:
-        xs, ys, top = (0, 124), (0,), 768
+        cols, ys, width, height = 2, (768,), 432, 768
     elif sp:
-        xs, ys, top = (0, 124), (0, 108, 212, 320), 0
+        cols, ys, width, height = 2, (0, 378, 729, 1107), 432, 432
     else:
-        xs, ys, top = (0, 124, 248), (0, 124, 248), 672
+        cols, ys, width, height = 3, (672, 960, 1248), 288, 288
     left, offset, divisor = (564, 8, 6) if preview else (0, 0, 1)
-    sx = 864 / (xs[-1] + 128) / divisor
-    sy = (1536 - top) / (ys[-1] + 128) / divisor
-    boxes = {}
-    for row, y in enumerate(ys):
-        for col, x in enumerate(xs):
-            name = f"{prefix}{row * len(xs) + col}"
-            tile = widget(name)
-            params = kid(tile, "LayoutParams")
-            assert text(kid(params, "horizontalAlignment")) == "HALIGN_LEFT", name
-            assert text(kid(params, "verticalAlignment")) == "VALIGN_TOP", name
-            actual = geometry(tile)
-            expected = (left + x * sx, offset + top / divisor + y * sy, 128 * sx, 128 * sy)
-            assert all(math.isclose(a, b, abs_tol=1e-6) for a, b in zip(actual, expected)), (name, actual, expected)
-            # Even when the renderer snaps edges inward, adjacent tiles must meet.
-            x0, y0, w, h = actual
-            if col:
-                assert math.ceil(x0) <= math.floor(boxes[row, col - 1][0]), name
-            if row:
-                assert math.ceil(y0) <= math.floor(boxes[row - 1, col][1]), name
-            boxes[row, col] = x0 + w, y0 + h
+    deck = "Deck" + prefix
+    group = widget(deck)
+    link = kid(kid(kid(group, "BindingSet"), "LinkRequests"), "Item")
+    assert text(kid(kid(link, "MemberPath"), "Path")) == "Alpha"
+    assert text(kid(kid(link, "BindingSetup"), "Path")) == ui.INT(2)
+    order = [text(kid(node, "Name")) for node in kids(kid(group, "Children"), "Item")]
+    foreground, backing = [], []
+
+    def check_tile(name, expected):
+        node = widget(name)
+        params = kid(node, "LayoutParams")
+        assert text(kid(params, "horizontalAlignment")) == "HALIGN_LEFT", name
+        assert text(kid(params, "verticalAlignment")) == "VALIGN_TOP", name
+        actual = geometry(node)
+        assert all(math.isclose(a, b, abs_tol=1e-6) for a, b in zip(actual, expected)), (name, actual, expected)
+        if expected[2] != expected[3]:
+            assert text(kid(kid(node, "SpecializedLayoutParams"), "Stretch")) == "FILL", name
+        assert not kids(node, "BindingSet"), name
+        return text(kid(node, "TiledTextureId"))
+
+    for row, top in enumerate(ys):
+        for col in range(cols):
+            name = f"{prefix}{row * cols + col}"
+            foreground.append(name)
+            x, y = left + width * col / divisor, offset + top / divisor
+            w, h = width / divisor, height / divisor
+            key = check_tile(name, (x, y, w, h))
+            if cols == 2:
+                if col:
+                    continue
+                box = (x, y, w + 4, h)
+            else:
+                if row != 1 and col != 1:
+                    continue
+                dx, dy = (4 if col == 1 else 0), (4 if row == 1 else 0)
+                box = (x - dx, y - dy, w + 2 * dx, h + 2 * dy)
+            backing.append("Under" + name)
+            assert check_tile(backing[-1], box) == key, name
+    assert order == backing + foreground, (deck, order)
+
+    # At fractional pixel offsets, inward rounding can expose one-pixel cracks
+    # even where two exact edges meet. Check the complete deck, including joins
+    # at four-tile intersections, with and without the backing pass.
+    for scale in (0.25, 0.517, 0.875):
+        def bounds(x, y, w, h):
+            return (slice(math.ceil(y * scale + .3), math.floor((y + h) * scale + .3)),
+                    slice(math.ceil(x * scale + .7), math.floor((x + w) * scale + .7)))
+
+        area = bounds(left, offset + ys[0] / divisor, 864 / divisor, (1536 - ys[0]) / divisor)
+        covered = np.zeros((area[0].stop, area[1].stop), dtype=bool)
+        for name in foreground:
+            covered[bounds(*geometry(widget(name)))] = True
+        assert not covered[area].all(), (deck, scale, "missing seam test case")
+        for name in backing:
+            covered[bounds(*geometry(widget(name)))] = True
+        assert covered[area].all(), (deck, scale, "uncovered skin edge")
+    return {deck, *order}
 
 
 def main():
@@ -122,7 +161,7 @@ def main():
                        env={**os.environ, "FRUITBASKET": str(sdk)})
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.6"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.7"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
@@ -179,8 +218,10 @@ def main():
         assert not find(tree, lambda node: node[1] == "HashParameter" and text(node) == "PAGE_UP")
         assert not values(canvas, "HashParameter") and "focusable" not in values(canvas, "Name")
         assert not visible(canvas, {ui.PAGE(): 0, ui.INT(2): 105, ui.INT(6): 2})
-        check_skin_grid(widget, geometry, "Shell")
-        check_skin_grid(widget, geometry, "ShellSP", sp=True)
+        decks = {"Themed": check_skin_grid(widget, geometry, "Shell"),
+                 "SP": check_skin_grid(widget, geometry, "ShellSP", sp=True),
+                 "Plain": set()}
+        assert not visible(widget("DeckShell"), {}) and not visible(widget("DeckShellSP"), {})
         for i in range(8):
             assert texture(widget(f"ShellSP{i}")) == texture(widget(f"Shell{i}"))
 
@@ -193,11 +234,7 @@ def main():
             for scale in (0, *scales, 5):
                 shown = visible(canvas, {ui.PAGE(): 1, ui.INT(2): base + scale, ui.INT(6): 0})
                 assert "GameplayBlack" in shown
-                expected = set()
-                if group == "Themed":
-                    expected = {f"Shell{i}" for i in range(9)}
-                elif group == "SP":
-                    expected = {f"ShellSP{i}" for i in range(8)}
+                expected = decks[group].copy()
                 if scale:
                     name = f"Fit{group}" if scale == 5 else f"Integer{group}{scale}"
                     expected.add(name)
@@ -206,7 +243,8 @@ def main():
                     assert geometry(frame) == (0, center - side // 2, side, side), name
                     assert text(kid(kid(frame, "LayoutParams"), "horizontalAlignment")) == "HALIGN_CENTER"
                     assert texture(frame) == texture(widget("FitSP"))
-                assert {n for n in shown if n.startswith(("Shell", "Fit", "Integer"))} == expected
+                prefixes = ("DeckShell", "UnderShell", "Shell", "Fit", "Integer")
+                assert {n for n in shown if n.startswith(prefixes)} == expected
 
         for mode in (0, 1, 2):
             shown = visible(canvas, {ui.PAGE(): 1, ui.INT(2): 115, ui.INT(6): mode})
@@ -293,13 +331,14 @@ def main():
             assert values(button, "HashParameter") == ["DIGAMMA_" + event] * 2
         preview = widget("SkinPreview")
         for prefix, count, shape in (("", 9, 1), ("SP", 8, 2)):
-            check_skin_grid(widget, geometry, "SkinPreview" + prefix, sp=bool(prefix), preview=True)
+            tiles = check_skin_grid(widget, geometry, "SkinPreview" + prefix, sp=bool(prefix), preview=True)
+            for value in (0, 1, 2):
+                shown = visible(preview, {ui.INT(2): value})
+                assert shown & tiles == (tiles if value == shape else set())
             for i in range(count):
                 name = f"SkinPreview{prefix}{i}"
                 art = widget(f"Shell{prefix}{i}")
                 assert texture(widget(name)) == texture(art)
-                for value in (0, 1, 2):
-                    assert (name in visible(preview, {ui.INT(2): value})) == (value == shape)
 
     print("Digamma PS5 layout checks passed for gameplay, artwork, game tools, menus and settings.")
 
