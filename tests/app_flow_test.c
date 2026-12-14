@@ -251,28 +251,36 @@ enum {
     C17_AUDIO, C17_AUDIO_ROUTE
 };
 
-static int play_overlay(void)
-{
-    if (!digamma_hd || values[2] % 6 == 5) return values[1];
-    return values[1] - (values[2] % 6 == 3 ? -3 : 12);
-}
+/* Check the actual values consumed by the HUD. Loading mode 120 is shared
+ * by every skin, so its value cannot identify the intended geometry. */
+enum { HUD_CLASSIC = 0, HUD_PLAIN = 0, HUD_PANEL = 12, HUD_SP = -3 };
 
-static void classic_guide(uint16_t select)
+static void classic_guide(uint16_t select, int idle)
 {
+    assert(values[1] == idle);
     buttons = edges = select;
-    advance(96);
-    assert(play_overlay() == 1 && strstr(texts[2], "Triangle") && strstr(texts[4], "Circle Back"));
+    advance(80);
+    assert(values[1] == idle);
+    advance(16);
+    assert(values[1] == idle + 1 && strstr(texts[2], "Triangle") && strstr(texts[4], "Circle Back"));
 }
 
-static void classic_tools(uint16_t select)
+static void classic_release_guide(int idle)
 {
-    classic_guide(select);
+    buttons = 0;
+    advance(1);
+    assert(values[1] == idle);
+}
+
+static void classic_tools(uint16_t select, int idle)
+{
+    classic_guide(select, idle);
     buttons |= RAW_TRIANGLE;
     edges = RAW_TRIANGLE;
     advance(3);
     buttons = 0;
     advance(5);
-    assert(play_overlay() == 2 && !audio_enabled && strstr(texts[2], "Save slot 1"));
+    assert(values[1] == idle + 2 && !audio_enabled && strstr(texts[2], "Save slot 1"));
 }
 
 static void classic_style(int style)
@@ -284,7 +292,7 @@ static void classic_style(int style)
 }
 
 /* Changing paint readiness must not clobber the notice, browser count,
- * selection, Quick Resume or packed Settings flags in slots 0 and 1. */
+ * system, Quick Resume or packed Settings flags in slots 0 and 1. */
 static void check_wallpaper_transition(int style)
 {
     if (!digamma_hd_wallpaper) return;
@@ -305,7 +313,7 @@ static void classic_menu(int style)
     classic_style(style);
 }
 
-static void classic_shelves(int selected_shelves, int style)
+static void classic_shelves(int style)
 {
     static const char *const suffix[] = {".gb", ".gbc", ".gba", ".nes", ".sfc", ".md"};
     for (int i = 0; i < 6; ++i) {
@@ -313,11 +321,91 @@ static void classic_shelves(int selected_shelves, int style)
         classic_event(C17_LIBRARY);
         classic_style(style);
         assert(values[0] == (i ? 1 : 5));
-        assert(values[1] == i + (i < selected_shelves ? 6 : 0));
-        assert(strstr(texts[0], suffix[i]) && !audio_enabled);
+        assert(values[1] == i);
+        assert(strstr(texts[0], suffix[i]) && strncmp(texts[0], "> ", 2) && !audio_enabled);
         classic_event(C17_HOME);
         classic_menu(style);
     }
+}
+
+/* Compat17 emits the cartridge event on focus. Upstream emits it on
+ * activation and must wait for the host page event before starting Play. */
+static void browser_event(int row)
+{
+    assert(row >= 0 && row < 5 && !audio_enabled && requested == -1);
+    int valid = row < values[0];
+    int frames = pictures;
+    int32_t fields[PHONE_INTS];
+    char labels[sizeof texts];
+    memcpy(fields, values, sizeof fields);
+    memcpy(labels, texts, sizeof labels);
+    if (digamma_classic) classic_event(C17_CART0 + row);
+    else app_event(EV_DIGAMMA_CART0 + row);
+    assert(requested == (!digamma_classic && valid ? 1 : -1));
+    assert(!audio_enabled && pictures == frames);
+    assert(!memcmp(fields, values, sizeof fields) && !memcmp(labels, texts, sizeof labels));
+}
+
+static void upstream_start(int row)
+{
+    assert(!digamma_classic && row < values[0] && !values[1]);
+    char expected[sizeof texts[0]];
+    strcpy(expected, texts[row]);
+    assert(expected[0] && strncmp(expected, "> ", 2));
+    browser_event(row);
+    assert(requested == 1);
+    requested = -1;
+    app_event(PHONE_EV_PAGE(1));
+    assert(!strcmp(texts[0], expected) && !values[1] && !values[6]);
+}
+
+static void classic_open_row(int row)
+{
+    /* The GB fixtures span two pages. Cross alone must launch the focused
+     * row, including the default first row before a focus callback arrives. */
+    assert(row < values[0] && !values[1]);
+    char expected[sizeof texts[0]];
+    strcpy(expected, texts[row]);
+    assert(strstr(expected, ".gb") && strncmp(expected, "> ", 2));
+    classic_event(C17_PLAY);
+    assert(!strcmp(texts[0], expected) && values[2] == 120);
+    assert(values[1] == (digamma_hd ? HUD_PANEL : HUD_CLASSIC));
+    classic_event(C17_LIBRARY);
+    assert(!values[1] && !strcmp(texts[row], expected));
+}
+
+static void classic_browser(void)
+{
+    classic_event(C17_SYS0);
+    classic_event(C17_LIBRARY);
+    assert(values[0] == 5 && !values[1] && strstr(texts[5], "of 6"));
+    classic_style(GOLDEN_HOUR_DARK);
+    classic_open_row(0);
+    for (int row = 0; row < 5; ++row) browser_event(row);
+    browser_event(2);
+    classic_open_row(2);
+    classic_open_row(2);  /* A direct return from Play retains focus. */
+
+    browser_event(4);
+    classic_event(C17_NEXT);
+    assert(values[0] == 1 && strstr(texts[5], "6–6 of 6"));
+    browser_event(4);  /* Ignore a stale event for an absent row. */
+    classic_open_row(0);
+    browser_event(0);
+    classic_open_row(0);
+    classic_event(C17_PREV);
+    assert(values[0] == 5 && strstr(texts[5], "1–5 of 6"));
+    classic_open_row(0);
+    browser_event(3);
+    classic_event(C17_REFRESH);
+    classic_open_row(0);
+    browser_event(1);
+    classic_event(C17_HOME);
+    classic_event(C17_SYS0);
+    classic_event(C17_LIBRARY);
+    classic_open_row(0);
+    classic_event(C17_HOME);
+    assert(!pictures && !audio_enabled);
 }
 
 static void classic_settings(void)
@@ -417,12 +505,15 @@ static void hd_skins(void)
         classic_event(C17_HOME);
         classic_menu(GOLDEN_HOUR_DARK);
         assert(values[1] && strstr(texts[0], "Quick Resume"));
-        classic_event(C17_PLAY);
-        assert(values[2] == 120);
-        advance(40);
         int shape = i == 2 ? 2 : i == 17 ? 0 : 1;
+        int idle = shape == 2 ? HUD_PLAIN : shape == 1 ? HUD_SP : HUD_PANEL;
+        classic_event(C17_PLAY);
+        assert(values[2] == 120 && values[1] == idle);
+        advance(40);
         int scale = shape == 1 ? 3 : 4;
         assert(pictures > before && audio_enabled && values[2] == 121 + 2 * shape + 6 * scale + 36);
+        classic_guide(RAW_L1, idle);
+        classic_release_guide(idle);
         classic_event(C17_HOME);
         classic_event(C17_SETTINGS);
         classic_menu(GOLDEN_HOUR_DARK);
@@ -441,46 +532,35 @@ static void classic_flow(void)
     check_wallpaper_transition(0);
     assert(!pictures);
     classic_event(C17_REFRESH);
-    classic_shelves(0, 0);
+    classic_shelves(0);
     classic_settings();
-    classic_event(C17_SYS0);
-    classic_event(C17_LIBRARY);
-    assert(values[0] == 5 && !values[1] && strstr(texts[5], "of 6"));
-    classic_style(GOLDEN_HOUR_DARK);
-    for (int row = 0; row < 5; ++row) {
-        classic_event(C17_CART0 + row);
-        assert(values[1] == 6 && !strncmp(texts[row], "> ", 2));
-    }
-    classic_event(C17_NEXT);
-    assert(values[0] == 1 && strstr(texts[5], "of 6"));
-    classic_event(C17_PREV);
-    assert(values[0] == 5 && !strncmp(texts[4], "> ", 2));
-    classic_event(C17_HOME);
+    classic_browser();
     classic_event(C17_SYS1);
     classic_event(C17_LIBRARY);
-    classic_event(C17_CART0);
-    assert(values[1] == 7 && strstr(texts[0], ".gbc"));
+    browser_event(0);
+    assert(values[1] == 1 && strstr(texts[0], ".gbc") && strncmp(texts[0], "> ", 2));
     classic_style(GOLDEN_HOUR_DARK);
     check_wallpaper_transition(GOLDEN_HOUR_DARK);
+    int idle = digamma_hd ? HUD_PANEL : HUD_CLASSIC;
     classic_event(C17_PLAY);
-    assert(values[0] == 1 && !play_overlay() && values[2] == 120);
+    assert(values[0] == 1 && values[1] == idle && values[2] == 120);
     capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
     pad_available = 1;
     advance(10);
     assert(!audio_enabled && !pictures);
     shown = 1;
-    buttons = edges = RAW_CROSS;
-    advance(5);
-    assert(values[2] == 120 && !audio_enabled && !pictures && strstr(texts[5], "Release"));
+    buttons = edges = RAW_CROSS | RAW_L1;
+    advance(96);
+    assert(values[2] == 120 && values[1] == idle && !audio_enabled && !pictures && strstr(texts[5], "Release"));
     buttons = 0;
     accelerator = edges = RAW_R2;
     advance(60);
     assert(pictures > 2 && audio_enabled && pcm_batches > 0);
     int unpainted = 121 + (digamma_hd ? 0 : 2) + 6 * 4;  /* HD panel or legacy Atomic Pink, 4x GBC */
-    assert(values[2] == unpainted);
+    assert(values[2] == unpainted && values[1] == idle);
     skin_ready = 1;
     advance(2);
-    assert(values[2] == unpainted + 36 && values[1] == (digamma_hd ? 12 : 0));
+    assert(values[2] == unpainted + 36 && values[1] == idle);
     skin_ready = 0;
     advance(2);
     assert(values[2] == unpainted);
@@ -492,12 +572,14 @@ static void classic_flow(void)
     buttons = 0;
     advance(5);
 
-    classic_guide(RAW_L1);
+    classic_guide(RAW_L1, idle);
+    classic_release_guide(idle);
+    classic_guide(RAW_L1, idle);
     for (int mute = 1; mute >= 0; --mute) {
         buttons = RAW_L1 | RAW_R1;
         edges = RAW_R1;
         advance(3);
-        assert(audio_enabled == !mute && play_overlay() == 1);
+        assert(audio_enabled == !mute && values[1] == idle + 1);
         buttons = RAW_L1;
         advance(3);
     }
@@ -506,18 +588,18 @@ static void classic_flow(void)
     advance(3);
     buttons = RAW_TRIANGLE; /* Releasing Select first must not press B. */
     advance(85);
-    assert(!audio_enabled && !play_overlay() && strstr(texts[5], "2x"));
+    assert(!audio_enabled && values[1] == idle && strstr(texts[5], "2x"));
     buttons = 0;
     advance(5);
-    assert(audio_enabled && !values[0] && !play_overlay());
-    classic_tools(RAW_L1);
+    assert(audio_enabled && !values[0] && values[1] == idle);
+    classic_tools(RAW_L1, idle);
     int frozen = pictures;
     tap(RAW_SQUARE);
     assert(ps5_state_exists(1) && strstr(texts[3], "Saved"));
     tap(RAW_CROSS);
     assert(strstr(texts[3], "again"));
     tap(RAW_TRIANGLE);
-    assert(play_overlay() == 2 && !strstr(texts[3], "again"));
+    assert(values[1] == idle + 2 && !strstr(texts[3], "again"));
     for (int i = 0; i < 3; ++i) tap(RAW_DOWN);
     tap(RAW_LEFT);
     assert(volume == 95 && strstr(texts[1], "95%") && !audio_enabled);
@@ -525,27 +607,27 @@ static void classic_flow(void)
     tap(RAW_RIGHT);
     assert(strstr(texts[1], "4x") && frozen == pictures && !thumbnails);
     tap(RAW_TRIANGLE);
-    assert(!play_overlay() && audio_enabled);
-    classic_tools(RAW_L1);
+    assert(values[1] == idle && audio_enabled);
+    classic_tools(RAW_L1, idle);
     tap(RAW_CROSS);
     tap(RAW_CROSS);
     advance(40);
-    assert(!play_overlay() && audio_enabled && pictures > frozen);
+    assert(values[1] == idle && audio_enabled && pictures > frozen);
     shown = 0;
     advance(3);
     assert(!audio_enabled && !values[2] && ps5_state_exists(0));
     shown = 1;
     advance(40);
-    assert(audio_enabled && values[2] == unpainted + 36);
-    classic_event(C17_LIBRARY); /* Circle returns to the selected GBC cartridge. */
-    assert(!audio_enabled && values[0] == 1 && values[1] == 7 && requested == -1);
+    assert(audio_enabled && values[2] == unpainted + 36 && values[1] == idle);
+    classic_event(C17_LIBRARY); /* Circle returns to the GBC browser. */
+    assert(!audio_enabled && values[0] == 1 && values[1] == 1 && requested == -1);
     classic_style(GOLDEN_HOUR_DARK);
-    assert(!strncmp(texts[0], "> ", 2) && strstr(texts[0], ".gbc"));
+    assert(strncmp(texts[0], "> ", 2) && strstr(texts[0], ".gbc"));
     classic_event(C17_HOME);
     classic_menu(GOLDEN_HOUR_DARK);
     assert(values[1] && strstr(texts[0], "Quick Resume"));
     check_wallpaper_transition(GOLDEN_HOUR_DARK);
-    classic_shelves(2, GOLDEN_HOUR_DARK); /* GB and GBC each retain a selection. */
+    classic_shelves(GOLDEN_HOUR_DARK);
     if (digamma_hd) hd_skins();
     printf("Compat17%s navigation, settings, pad, skin readiness, tools and save states passed.\n",
            digamma_hd_wallpaper ? " HDW (8 wallpapers, 17 built-ins and two PNGs)" :
@@ -571,20 +653,27 @@ static void resume_classic(int from_upstream)
     assert(values[1] && strstr(texts[0], "Quick Resume") && strstr(texts[0], ".gbc"));
     capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
     skin_ready = shown = pad_available = 1;
+    int idle = digamma_hd ? HUD_SP : HUD_CLASSIC;
+    uint16_t select = from_upstream ? RAW_L2 : RAW_L1;
     classic_event(C17_PLAY);
-    assert(values[2] == 120);
+    assert(values[2] == 120 && values[1] == idle);
+    buttons = edges = select;
+    advance(100);  /* A shoulder held across Quick Resume cannot open Help. */
+    assert(!pictures && !audio_enabled && values[1] == idle && values[2] == 120);
+    buttons = 0;
     advance(100);
     assert(pictures && audio_enabled && ps5_state_exists(from_upstream ? 3 : 1));
     int scale = from_upstream ? 5 : digamma_hd ? 3 : 4;
     int shape = digamma_hd || !from_upstream; /* SP on HD, Atomic Pink on legacy restart. */
     assert(values[2] == 121 + 2 * shape + 6 * scale + 36);
-    assert(values[1] == (digamma_hd ? -3 : 0));
-    classic_tools(from_upstream ? RAW_L2 : RAW_L1);
+    classic_guide(select, idle);
+    classic_release_guide(idle);
+    classic_tools(select, idle);
     tap(RAW_CROSS);
     assert(strstr(texts[3], "again"));
     tap(RAW_CROSS);
     advance(40);
-    assert(!play_overlay() && audio_enabled);
+    assert(values[1] == idle && audio_enabled);
     puts(from_upstream ? "Upstream saves resumed on compat17." : "Compat17 saved settings and resumed after restart.");
 }
 
@@ -672,10 +761,8 @@ int main(int argc, char **argv)
     assert(!values[6] && !strcmp(texts[1], "1") && !values[1]);  // GBC shelf and no loaded game
     app_event(PHONE_EV_PAGE(3));
     assert(values[0] == 1 && strstr(texts[0], ".gbc") && !strcmp(texts[7], "Game Boy Color"));
-    app_event(EV_DIGAMMA_CART0);
-    assert(values[1]);
-    app_event(PHONE_EV_PAGE(1));
-    assert(values[1] && !values[6]);  // The selected row cannot open Play's hints.
+    for (int row = 1; row < 5; ++row) browser_event(row);
+    upstream_start(0);
 
     capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE;
     advance(2);
@@ -685,7 +772,7 @@ int main(int argc, char **argv)
     assert(strstr(texts[5], "FruitBasket 0.2.5"));
     requested = -1;
     capabilities |= PH_CAP_PAD;
-    app_event(PHONE_EV_PAGE(1));
+    upstream_start(0);
     shown = pad_available = 1;
     /* Keep R2 down across startup, both Circle profiles, the tools
      * overlay, fast-forward, a restore and a controller reconnect. */
@@ -693,7 +780,7 @@ int main(int argc, char **argv)
     buttons = PHONE_PAD_CROSS;
     edges = buttons | accelerator;
     advance(4);
-    assert(strstr(texts[5], "Release the controller") && !audio_enabled);
+    assert(strstr(texts[5], "Release the controller") && !audio_enabled && !values[6]);
     buttons = 0;
     advance(60);
     assert(pictures > 2 && audio_enabled && pcm_batches > 0);
@@ -721,7 +808,9 @@ int main(int argc, char **argv)
     assert(requested == 3);
     app_event(PHONE_EV_PAGE(3));
     requested = -1;
-    app_event(PHONE_EV_PAGE(1));
+    assert(values[0] == 1 && !values[1] && !strcmp(texts[7], "Game Boy Color"));
+    browser_event(4);
+    upstream_start(0);
     advance(30);
     assert(strstr(texts[4], "Circle B") && audio_enabled);
     tap(PHONE_PAD_R3);
@@ -729,7 +818,9 @@ int main(int argc, char **argv)
     assert(requested == 3 && !audio_enabled);
     app_event(PHONE_EV_PAGE(3));
     requested = -1;
-    app_event(PHONE_EV_PAGE(1));
+    app_event(PHONE_EV_PAGE(0));
+    app_event(PHONE_EV_PAGE(3));
+    upstream_start(0);
     advance(30);
     tools_test();
     accelerator = 0;

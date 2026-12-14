@@ -106,7 +106,7 @@ def main():
         widgets = find(tree, lambda n: n[1] == "Item" and kids(n, "LayoutParams"))
         assert len(widgets) <= (500 if dedicated else 625), len(widgets)
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.9"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.10"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
@@ -310,10 +310,9 @@ def main():
             assert values(tile, "RawText") == [title, title]
             assert values(widget(f"SystemTitle{i}"), "RawText") == [title]
             check_light_surface(tile, "LightTile", visible, ui.INT(0), packed=True)
-            for selected in (False, True):
-                shown = visible(library, {ui.PAGE(): 2, ui.INT(1): i + 6 * selected})
-                assert {n for n in shown if n.startswith("SystemTitle")} == {f"SystemTitle{i}"}
-                assert ("StartGame_P2" in shown) == selected
+            shown = visible(library, {ui.PAGE(): 2, ui.INT(1): i})
+            assert {n for n in shown if n.startswith("SystemTitle")} == {f"SystemTitle{i}"}
+            assert "StartGame_P2" not in shown
 
         rows = kids(kid(widget("SP_Options_P3"), "Children"), "Item")
         groups = [text(kid(row, "Name")) for row in rows if kids(row, "BehaviorSet")]
@@ -349,10 +348,17 @@ def main():
         caption(library, "CartridgeRange", 5)
         carts = [f"DIGAMMA_CART{i}" for i in range(5)]
         assert values(library, "HashParameter") == [
-            "DIGAMMA_PREV", "DIGAMMA_NEXT", "DIGAMMA_REFRESH", *carts, "PAGE_1",
+            "DIGAMMA_PREV", "DIGAMMA_NEXT", "DIGAMMA_REFRESH",
+            *(action for event in carts for action in (event, "PAGE_1")),
         ]
+        assert "Play selected cartridge" not in values(library, "RawText")
         for i, event in enumerate(carts):
             button = widget(f"BTN_{event}_P2")
+            behaviors = kids(kid(kid(button, "BehaviorSet"), "Behaviors"), "Item")
+            assert [attribute(b, "type") for b in behaviors] == [
+                "uiScreenFocusableBehavior", "uiFocusedScriptEventBehavior", "uiScreenSelectableBehavior"]
+            assert values(behaviors[1], "HashParameter") == [event]
+            assert values(behaviors[2], "HashParameter") == ["PAGE_1"]
             caption(button, "CartridgeName", i)
             check_light_surface(button, "LightCartridge", visible, ui.INT(2), packed=dedicated)
         for count in range(6):
@@ -383,13 +389,29 @@ def main():
                 assert picture.key(texture(widget(frame))) == keys[0]
                 assert layers(mode) == {frame} and not layers(mode - 1)
                 assert layers(mode + 36) == decks[theme] | {frame}
-        for overlay in (0, 1, 2):
-            for notice in (0, 1):
-                for base, mode in ([(12, 169), (-3, 171), (0, 137)] if hd else [(0, 169)]):
+        # The real phone may draw children of a transparent panel. Both
+        # cards must start hidden and require an exact Visible comparison.
+        profiles = [("", 0, 137 if hd else 169)]
+        if hd:
+            profiles += [("Panel", 12, 169), ("SP", -3, 171)]
+        for prefix, base, mode in profiles:
+            for offset, name in enumerate(("ControllerOverlay", "GameTools"), 1):
+                card = widget(prefix + name)
+                assert attribute(card, "Visible") is False and attribute(card, "Alpha") is None
+                link = kid(kid(kid(card, "BindingSet"), "LinkRequests"), "Item")
+                assert values(link, "Path") == ["Visible", ui.INT(1)]
+                converter = kid(link, "Converter")
+                assert not kids(converter, "Operator")
+                assert attribute(kid(converter, "TargetValue"), "value") == base + offset
+            for overlay in (0, 1, 2):
+                for notice in (0, 1):
                     state = {ui.PAGE(): 1, ui.INT(0): notice, ui.INT(1): base + overlay, ui.INT(2): mode}
                     shown = visible(canvas, state)
-                    assert ("ControllerOverlay" in shown) == (overlay == 1)
-                    assert ("GameTools" in shown) == (overlay == 2)
+                    for part in ("ControllerOverlay", "HintBackdrop", "ControlRow1", "AudioShortcut",
+                                 "GameTools", "ToolsBackdrop", "ToolName"):
+                        expected = 2 if part in ("GameTools", "ToolsBackdrop", "ToolName") else 1
+                        assert {n for n in shown if n.endswith(part)} == (
+                            {prefix + part} if overlay == expected else set()), (state, part)
                     assert ("GameplayMessage" in shown) == bool(notice)
                     if hd:
                         assert ("WaitingForSkin" in shown) == (base == 0)
@@ -400,6 +422,11 @@ def main():
                         if base:
                             state[ui.INT(2)] = 171 if base == 12 else 169
                             assert not (visible(canvas, state) & (decks[0] | decks[1]))
+        for _, base, _ in profiles:
+            for mode in (120, 127, 145, 151, 153, 189):
+                shown = visible(canvas, {ui.PAGE(): 1, ui.INT(1): base, ui.INT(2): mode})
+                assert not any(n.endswith(("ControllerOverlay", "HintBackdrop", "GameTools", "ToolsBackdrop"))
+                               for n in shown)
         for name, slot in (("CartridgeTitle", 0), ("ControlRow1", 3), ("ControlRow2", 4), ("AudioShortcut", 2),
                            ("ToolsGame", 0), ("ToolValue", 1), ("ToolName", 2), ("ToolActions", 3),
                            ("ToolNavigation", 4), ("GameplayMessageText", 5)):

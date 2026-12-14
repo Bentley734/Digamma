@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
 from phonekit import App, ui
-from phonekit.game import find, kid, named, set_bool, text
+from phonekit.game import find, kid, named, set_bool, set_text, text
 
 from compat_wallpaper import menu_background
 from ps5_menu import STYLES, badge, menu_button, menu_chrome, surface
@@ -74,12 +74,17 @@ def row(name, *children, gap=12):
                     padding=gap, behaviors=[ui.row_nav()])
 
 
-def page_tile(name, page, width, height, children, *, primary=False, highlighted=True, focus_event=None):
+def page_behaviors(page, focus_event=None):
     behaviors = ui.page_link(page)
     if focus_event:
         behaviors.insert(1, ui.ITEM("uiFocusedScriptEventBehavior", ui.V("Name", "focus"),
                                     ui.V("EventChannel", "CELLPHONE"),
                                     ui.V("HashParameter", ui.event(focus_event))))
+    return behaviors
+
+
+def page_tile(name, page, width, height, children, *, primary=False, highlighted=True, focus_event=None):
+    behaviors = page_behaviors(page, focus_event)
     face = ([ui.rect("TileSurface", ACCENT, radius=14, alpha=94), *children] if primary else
             surface("Tile", children, ui.INT(0), packed=True))
     if name.startswith("System"):
@@ -99,14 +104,17 @@ def mode_image(name, texture, layout, states):
     return image
 
 
-def overlay_card(card, overlay):
-    if not HD:
-        return show_when(card, ui.INT(1), overlay)
-    # See show_overlay in app.c. The HUD has no selectable controls.
-    states = {base + overlay: 100 for base in (-3, 0, 12)}
-    card[3].insert(2, ui.bind_alpha(ui.INT(1), states, default=0))
-    card[3].insert(2, ui.AI("Alpha", 0))
-    return card
+def overlay_cards():
+    # On HD a transparent parent can leave the guide's text and background
+    # visible. Use an exact Visible condition on each non-textured card.
+    # The three ranges mirror show_overlay() in app.c.
+    modes = (("", 0), ("Panel", 12), ("SP", -3)) if HD else (("", 0),)
+    for prefix, base in modes:
+        for offset, card in enumerate((controls_card(), tools_card()), 1):
+            if prefix:
+                for name in find([card], lambda node: node[1] == "Name"):
+                    set_text(name, prefix + text(name))
+            yield show_when(card, ui.INT(1), base + offset)
 
 
 def controls_card():
@@ -120,7 +128,7 @@ def controls_card():
         "ControllerOverlay", [ui.rect("HintBackdrop", BLACK, radius=20, alpha=94), information],
         ui.LP(798, 290, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
     )
-    return overlay_card(hint, 1)
+    return hint
 
 
 def tools_card():
@@ -142,7 +150,7 @@ def tools_card():
     card = ui.panel("GameTools", [
         ui.rect("ToolsBackdrop", BLACK, radius=22, alpha=97), details,
     ], ui.LP(798, 596, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 30)))
-    return overlay_card(card, 2)
+    return card
 
 
 def frame_states(themes, scales, ready=(0, 1)):
@@ -206,7 +214,7 @@ def gameplay_canvas():
     return ui.panel("GameplayCanvas", [
         play_layer("Backdrop", [ui.rect("GameplayBlack", BLACK)]),
         gameplay_textures(),
-        play_layer("Hud", [notice("GameplayMessage", top=30), controls_card(), tools_card()]),
+        play_layer("Hud", [notice("GameplayMessage", top=30), *overlay_cards()]),
     ], ui.FILL())
 
 
@@ -248,9 +256,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.9",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.10",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Match upstream wallpapers on supported HD hosts and retain native menu backgrounds on older hosts",
+    changes="Launch games directly with Cross and hide the control guide until Select is held",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 
@@ -385,19 +393,22 @@ def cartridge(index):
     labels = [line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT")]
     # The acknowledgement bit changes the background source, not the card colors.
     face = surface("Cartridge", labels, ui.INT(2), packed=WALLPAPER)
-    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 93, ui.panel("CartridgeBody", face, ui.FILL()))
+    # Compat17 owns navigation. Focus records the row and Cross follows
+    # the native Play link, just as the system tiles open the browser.
+    event = f"DIGAMMA_CART{index}"
+    item = ui.panel(f"BTN_{event}", [
+        ui.rect("RECT_Focus", style="WIDGET_FOCUS_ADORNMENT", radius=20, binding=ui.focus_binding()),
+        ui.panel("CartridgeBody", face, ui.FILL(m=(8, 8, 8, 8))),
+    ], ui.CENTER(WIDTH, 93), page_behaviors(PLAY_PAGE, event))
     return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
 
 
 @app.page(LIBRARY_PAGE)
 def system_library():
-    start = page_tile("StartGame", PLAY_PAGE, WIDTH, 82, [
-        ui.label("StartText", "Play selected cartridge", lp=ui.CENTER(), color=BLACK, size=35)
-    ], primary=True)
     return ui.stack("SystemLibrary", [
         ui.panel("SystemHeading", [ui.rect("HeadingTint", BLACK, radius=18, alpha=70)] + [
             ui.label(f"SystemTitle{i}", title, lp=ui.CENTER(WIDTH - 54, 76), size=43, color=INK, halign="LEFT",
-                     binding=ui.bind_alpha(ui.INT(1), {i: 100, i + len(SYSTEMS): 100}, default=0))
+                     binding=ui.bind_alpha(ui.INT(1), {i: 100}, default=0))
             for i, title in enumerate(SYSTEMS)
         ], ui.LP(WIDTH, 76)),
         ui.panel("Range", [ui.rect("RangeTint", BLACK, radius=18, alpha=72),
@@ -407,7 +418,6 @@ def system_library():
             ui.button("DIGAMMA_NEXT", "Next", 244, 72, size=28, radius=18),
             ui.button("DIGAMMA_REFRESH", "Refresh", 244, 72, size=28, radius=18)),
         *(cartridge(index) for index in range(ROW_COUNT)),
-        show_when(row("StartRow", start), ui.INT(1), len(SYSTEMS), "GREATER_EQUAL"),
     ], ui.LP(), padding=13)
 
 

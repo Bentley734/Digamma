@@ -181,7 +181,7 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.9"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.10"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
@@ -312,7 +312,6 @@ def main():
             check_light_surface(tile, "LightTile", visible, ui.INT(6))
         for enabled in (0, 1):
             assert ("ResumeGame_P0" in visible(home, {ui.PAGE(): 0, ui.INT(1): enabled})) == bool(enabled)
-            assert ("StartGame_P2" in visible(library, {ui.PAGE(): 2, ui.INT(1): enabled})) == bool(enabled)
             for node, page, notice in ((home, 0, "LibraryNotice"), (settings, 8, "SettingsNotice")):
                 assert (notice in visible(node, {ui.PAGE(): page, ui.INT(4): enabled})) == bool(enabled)
                 caption(node, notice + "Text", 5)
@@ -321,9 +320,12 @@ def main():
         caption(library, "CartridgeRange", 5)
         carts = [f"CART{i}" for i in range(5)]
         actions = ["PREV", "NEXT", "REFRESH", *carts]
-        assert values(library, "HashParameter") == [*(f"DIGAMMA_{event}" for event in actions), "PAGE_1"]
+        assert values(library, "HashParameter") == [f"DIGAMMA_{event}" for event in actions]
+        assert "Play selected cartridge" not in values(library, "RawText")
         for i, event in enumerate(carts):
             button = widget(f"BTN_DIGAMMA_{event}_P2")
+            assert values(button, "HashParameter") == [f"DIGAMMA_{event}"]
+            assert "selectable" in values(button, "Name") and "focus" not in values(button, "Name")
             caption(button, "CartridgeName", i)
             check_light_surface(button, "LightCartridge", visible, ui.INT(6))
         for count in range(6):

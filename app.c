@@ -62,12 +62,12 @@ static const char *const setting_labels[PREF_COUNT][4] = {
 
 struct shelf {
     size_t items[DIGAMMA_ROM_LIMIT], count, first;
-    char selected[DIGAMMA_ROM_KEY_MAX + 1];
 };
 static struct {
     struct digamma_rom_library library;
     struct shelf shelves[DIGAMMA_SECTION_COUNT];
     enum digamma_section section;
+    size_t focused_row;
     char rom_dir[DIGAMMA_PATH_CAP], save_dir[DIGAMMA_PATH_CAP];
     char loaded[DIGAMMA_ROM_KEY_MAX + 1], notice[160];
     unsigned settings[PREF_COUNT];
@@ -154,12 +154,6 @@ static void scan_roms(void)
     }
     for (size_t j = 0; j < DIGAMMA_SECTION_COUNT; ++j) {
         struct shelf *shelf = &phone.shelves[j];
-        size_t index = 0;
-        if (shelf->selected[0]) {
-            for (; index < shelf->count; ++index)
-                if (!strcmp(shelf->selected, phone.library.names[shelf->items[index]])) break;
-            if (index == shelf->count) shelf->selected[0] = '\0';
-        }
         if (shelf->first >= shelf->count) shelf->first = 0;
     }
     set_notice(error ? "Cartridge folder unavailable" : "");
@@ -320,17 +314,11 @@ static void show_cartridges(void)
     if (rows > ROWS) rows = ROWS;
     for (size_t i = 0; i < ROWS; ++i) {
         const char *name = i < rows ? phone.library.names[shelf->items[shelf->first + i]] : "";
-        show_name((int)i, name, name[0] && !strcmp(name, shelf->selected) ? "> " : "");
+        show_name((int)i, name, "");
     }
     phone_int(0, (int32_t)rows);
-    int selected = shelf->selected[0] != '\0';
-    if (digamma_classic) {
-        /* The shared browser uses 0..5 for titles, 6..11 when Play is available. */
-        phone_int(1, phone.section + DIGAMMA_SECTION_COUNT * selected);
-    } else {
-        phone_int(1, selected);
-        phone_text(7, system_titles[phone.section]);
-    }
+    phone_int(1, digamma_classic ? (int)phone.section : 0);
+    if (!digamma_classic) phone_text(7, system_titles[phone.section]);
     if (phone.notice[0]) return;
 
     char text[96];
@@ -535,6 +523,13 @@ static int open_cartridge(const char *key)
     return result;
 }
 
+static const char *cartridge_at(size_t row)
+{
+    const struct shelf *shelf = &phone.shelves[phone.section];
+    if (row >= ROWS || shelf->first + row >= shelf->count) return "";
+    return phone.library.names[shelf->items[shelf->first + row]];
+}
+
 static void enter_page(int next)
 {
     int previous = phone.page;
@@ -558,7 +553,7 @@ static void enter_page(int next)
         play.no_pad_since = play.hint_end = play.return_after = 0;
         int resume = previous == HOME && !phone.loaded[0] && phone.recent[0];
         const char *key = resume ? phone.recent : previous == HOME || previous == PLAY ?
-                          phone.loaded : phone.shelves[phone.section].selected;
+                          phone.loaded : cartridge_at(phone.focused_row);
         reset_controls();
         play.scale = 3;
         play.picture_shown = play.skin_shown = 0;
@@ -583,7 +578,10 @@ static void enter_page(int next)
             phone_log("Cartridge ready");
         }
     } else {
-        if (previous != PLAY) phone.section = next - FIRST_LIBRARY;
+        if (previous != PLAY) {
+            phone.section = next - FIRST_LIBRARY;
+            phone.focused_row = 0;
+        }
         show_cartridges();
     }
 }
@@ -1116,19 +1114,27 @@ void app_event(int event)
         return;
     }
     if (event == EV_DIGAMMA_REFRESH) {
+        phone.focused_row = 0;
         scan_roms();
         if (phone.page == HOME) show_shelves();
         else show_cartridges();
         return;
     }
     if (phone.page == HOME) return;
+    for (size_t row = 0; row < ROWS; ++row) {
+        if (event != row_events[row]) continue;
+        if (!*cartridge_at(row)) return;
+        phone.focused_row = row;
+        /* Compat17 sends this event on focus, then opens Play on Cross.
+         * Upstream sends it on Cross and lets the app open Play. */
+        if (!digamma_classic) phone_page(PLAY);
+        return;
+    }
     struct shelf *shelf = &phone.shelves[phone.section];
     if (event == EV_DIGAMMA_PREV && shelf->first >= ROWS) shelf->first -= ROWS;
-    if (event == EV_DIGAMMA_NEXT && shelf->first + ROWS < shelf->count) shelf->first += ROWS;
-    for (size_t i = 0; i < ROWS && shelf->first + i < shelf->count; ++i) {
-        if (event == row_events[i])
-            snprintf(shelf->selected, sizeof shelf->selected, "%s", phone.library.names[shelf->items[shelf->first + i]]);
-    }
+    else if (event == EV_DIGAMMA_NEXT && shelf->first + ROWS < shelf->count) shelf->first += ROWS;
+    else return;
+    phone.focused_row = 0;
     set_notice("");
     show_cartridges();
 }

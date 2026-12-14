@@ -181,9 +181,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.9",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.10",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Use upstream wallpaper textures on supported compat17 HD hosts",
+    changes="Launch games directly with Cross and hide the control guide until Select is held",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 
@@ -308,9 +308,6 @@ def cartridge(index):
 
 
 def system_library():
-    start = page_tile("StartGame", PLAY_PAGE, WIDTH, 82, [
-        ui.label("StartText", "Play selected cartridge", lp=ui.CENTER(), color=BLACK, size=35)
-    ], primary=True)
     return ui.stack("SystemLibrary", [
         section_title("SystemHeading", "Games", 7),
         ui.panel("Range", [ui.rect("RangeTint", BLACK, radius=18, alpha=72),
@@ -320,7 +317,6 @@ def system_library():
             ui.button("DIGAMMA_NEXT", "Next", 244, 72, size=28, radius=18),
             ui.button("DIGAMMA_REFRESH", "Refresh", 244, 72, size=28, radius=18)),
         *(cartridge(index) for index in range(ROW_COUNT)),
-        show_when(row("StartRow", start), ui.INT(1), 1),
         ui.panel("PlayGuide", [
             ui.rect("GuideTint", BLACK, radius=18, alpha=78),
             line("GameShortcuts", "R3   Game tools     /     Hold R3   Fast-forward~n~L3 + R3   Switch Circle between B and Back",
