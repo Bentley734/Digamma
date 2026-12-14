@@ -6,7 +6,11 @@
 
 /* Each foreground playback session chooses its output once. Disabling audio
  * discards queued samples and releases any active Plexify lease. */
-int digamma_audio_set_fruitymusic(int enabled);  /* Change the source while game audio is idle. */
+enum digamma_output { OUTPUT_PS5, OUTPUT_PHONE };
+/* Where Phone output plays (the same bits as PHONE_AUDIO_TV and PHONE_AUDIO_PAD). PS5 output is TV only. */
+enum digamma_speakers { SPEAKERS_TV = 1, SPEAKERS_CONTROLLER = 2, SPEAKERS_BOTH = 3 };
+int digamma_audio_set_output(enum digamma_output output, enum digamma_speakers speakers);
+void digamma_audio_tick(double now);
 int digamma_audio_active(int active);
 /* Gain for Digamma's PCM only. Values above 100 are clamped to unity. */
 void digamma_audio_volume(unsigned percent);

@@ -1,4 +1,4 @@
-"""Exercise Digamma's audio worker with mock PS5 ports and a local PCM receiver."""
+"""Exercise Digamma's audio routes with mocks and optionally FruitBasket's speaker mixer."""
 
 import argparse
 import os
@@ -17,7 +17,13 @@ PRELUDE = r"""
 #include <time.h>
 #include <unistd.h>
 #include "audio.h"
-#include "fruitymusic.h"
+
+#define PHONE_AUDIO_TV 1
+#define PHONE_AUDIO_PAD 2
+#define PHONE_AUDIO_APP_SHOWN 0
+static int phone_audio_open(unsigned flags);
+static int phone_audio_close(int handle);
+static int phone_audio_write(int handle, const int16_t *pcm, unsigned frames);
 
 #define AF_INET 2
 #define SOCK_DGRAM 2
@@ -39,20 +45,47 @@ static int mock_close_socket(int fd);
 
 HARNESS = r"""
 static pthread_mutex_t mock_lock = PTHREAD_MUTEX_INITIALIZER;
-static int receiver_mode, pending_ack, sent_audio, sent_silence, releases;
+static int receiver_mode, pending_ack, sent_audio, sent_silence, releases, probes;
 static int native_opened, native_closed, native_audio;
 static int fail_background_open, fail_background_write, background_opened, main_opened, volume_set;
 static struct lease_header next_ack;
-static void (*local_read)(int16_t block[1024]);
+static pthread_t app_thread;
+static int phone_ready, phone_attempts, phone_handle, phone_writes, phone_closed;
+static unsigned phone_flags;
+static int16_t phone_block[grain * channels];
 
-int fruitymusic_start(void (*read_pcm)(int16_t block[1024]))
+static int phone_audio_open(unsigned flags)
 {
-    assert(read_pcm);
-    local_read = read_pcm;
+    assert(pthread_equal(pthread_self(), app_thread) && !phone_handle);
+    phone_flags = flags;
+    ++phone_attempts;
+    if (!phone_ready) return -1;
+    phone_handle = 40 + phone_attempts;
+    return phone_handle;
+}
+
+static int phone_audio_close(int handle)
+{
+    assert(pthread_equal(pthread_self(), app_thread) && handle > 0 && handle == phone_handle);
+    phone_handle = 0;
+    ++phone_closed;
     return 0;
 }
-void fruitymusic_stop(void) { local_read = NULL; }
-int fruitymusic_streaming(void) { return local_read != NULL; }
+
+static int phone_audio_write(int handle, const int16_t *pcm, unsigned frames)
+{
+    assert(pthread_equal(pthread_self(), app_thread) && handle > 0 && handle == phone_handle);
+    assert(frames == 512 && pcm);
+    memcpy(phone_block, pcm, sizeof phone_block);
+    ++phone_writes;
+    return phone_ready ? (int)frames : 0;
+}
+
+static void check_phone_pcm(int16_t left, int16_t right)
+{
+    for (size_t i = 0; i < grain; ++i)
+        assert(phone_block[2*i] == left && phone_block[2*i+1] == right);
+}
 
 static void millisecond(void)
 {
@@ -99,6 +132,9 @@ static void wait_status(const char *label)
 static int socket(int family, int type, int protocol)
 {
     assert(family == AF_INET && type == SOCK_DGRAM && protocol == IPPROTO_UDP);
+    pthread_mutex_lock(&mock_lock);
+    ++probes;
+    pthread_mutex_unlock(&mock_lock);
     return 17;
 }
 
@@ -242,9 +278,197 @@ static void feed_mono(int16_t value)
     digamma_audio_feed(samples, sizeof samples / sizeof samples[0], 24000, 1);
 }
 
+static void check_phone(void)
+{
+    assert(digamma_audio_set_output(OUTPUT_PS5, SPEAKERS_CONTROLLER) == -1);
+    assert(digamma_audio_set_output(OUTPUT_PS5, SPEAKERS_BOTH) == -1);
+    assert(digamma_audio_set_output(OUTPUT_PHONE, 0) == -1);
+    assert(digamma_audio_set_output(OUTPUT_PHONE, 4) == -1);
+    assert(!digamma_audio_set_output(OUTPUT_PHONE, SPEAKERS_BOTH));
+    assert(!digamma_audio_active(1));
+    assert(digamma_audio_set_output(OUTPUT_PS5, SPEAKERS_TV) == -1);
+    digamma_audio_tick(1.0);  // Service not ready yet.
+    assert(phone_flags == (PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN));
+    assert(phone_attempts == 1 && !phone_writes && !audio.running);
+    feed_mono(100);  // Stale backlog must lose out to the newer stereo samples.
+    int16_t stereo[4096];
+    for (int i = 0; i < 4096; ++i) stereo[i] = i % 2 ? -700 : 700;
+    digamma_audio_feed(stereo, 2048, 32768, 2);
+    phone_ready = 1;
+    digamma_audio_tick(1.996);
+    assert(phone_attempts == 1 && !phone_writes);
+    digamma_audio_tick(2.0);
+    assert(phone_attempts == 2 && phone_writes == 1 && audio.count == 2 * grain);
+    check_phone_pcm(700, -700);
+    assert(!digamma_audio_active(1));  // Idempotent activation keeps the same stream.
+    digamma_audio_tick(2.004);
+    digamma_audio_tick(2.008);
+    assert(phone_writes == 2);
+    check_phone_pcm(700, -700);
+    phone_ready = 0;  // A zero write drops this block without starting another output.
+    digamma_audio_tick(2.012);
+    assert(phone_writes == 3 && !audio.count && audio.stats.output_frames == 2 * grain);
+    assert(!audio.running && !counter(&native_opened) && !counter(&probes));
+    phone_ready = 1;
+    digamma_audio_feed(stereo, grain, rate, channels);
+    digamma_audio_tick(2.024);
+    assert(phone_writes == 4 && !audio.count && audio.stats.output_frames == 3 * grain);
+    check_phone_pcm(700, -700);
+    assert(!digamma_audio_active(0) && phone_closed == 1 && !phone_handle);
+    assert(!digamma_audio_active(0) && phone_closed == 1);
+    digamma_audio_tick(2.5);
+    assert(phone_attempts == 2 && phone_writes == 4);
+
+    // One second of 60 Hz video on FruitBasket's 4 ms live tick.
+    assert(!digamma_audio_set_output(OUTPUT_PHONE, SPEAKERS_TV));
+    assert(!digamma_audio_active(1));
+    unsigned frames = 0;
+    for (unsigned tick = 0; tick < 250; ++tick) {
+        unsigned target = (tick * 60 / 250 + 1) * 32768 / 60;
+        if (target > frames) digamma_audio_feed(stereo, target - frames, 32768, 2);
+        frames = target;
+        digamma_audio_tick(3.0 + tick * 0.004);
+        assert(audio.stats.output_frames <= tick * 192 + 2 * grain);
+        check_phone_pcm(700, -700);
+    }
+    assert(phone_flags == (PHONE_AUDIO_TV | PHONE_AUDIO_APP_SHOWN));
+    assert(frames == 32768 && audio.stats.output_frames == 93 * grain);
+    assert(!digamma_audio_active(0) && phone_closed == 2 && !phone_handle);
+}
+
+static void check_phone_volume(void)
+{
+    assert(!digamma_audio_set_output(OUTPUT_PHONE, SPEAKERS_CONTROLLER));
+    assert(!digamma_audio_active(1));
+    const int writes = phone_writes;
+    digamma_audio_tick(4.0);
+    assert(phone_flags == (PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN));
+    assert(phone_writes == writes);  // No PCM has arrived in this session yet.
+    digamma_audio_volume(75);
+    feed_mono(1200);
+    digamma_audio_tick(4.004);
+    assert(phone_writes == writes + 1);
+    check_phone_pcm(900, 900);
+    struct digamma_audio_stats stats;
+    digamma_audio_stats(&stats);
+    assert(stats.input_frames == 4096 && stats.output_frames == grain && stats.peak == 900);
+
+    // Changes also apply to samples queued before the adjustment.
+    digamma_audio_volume(25);
+    digamma_audio_tick(4.016);
+    assert(phone_writes == writes + 2);
+    check_phone_pcm(300, 300);
+    digamma_audio_volume(0);
+    digamma_audio_tick(4.028);
+    assert(phone_writes == writes + 3);
+    check_phone_pcm(0, 0);
+    feed_mono(1200);
+    digamma_audio_volume(150);
+    digamma_audio_tick(4.040);
+    assert(phone_writes == writes + 4 && audio.count == 2 * grain);
+    check_phone_pcm(1200, 1200);
+    assert(!digamma_audio_active(0) && !audio.count && phone_closed == 3);
+    feed_mono(111);  // Ignore input between sessions.
+    assert(!digamma_audio_active(1));
+    digamma_audio_tick(4.044);
+    assert(phone_handle && phone_writes == writes + 4);
+    int16_t stereo[start_buffer * channels];
+    for (size_t i = 0; i < start_buffer; ++i) {
+        stereo[2*i] = INT16_MIN;
+        stereo[2*i+1] = INT16_MAX;
+    }
+    digamma_audio_feed(stereo, start_buffer, rate, channels);
+    digamma_audio_tick(4.048);
+    assert(phone_writes == writes + 5 && !memcmp(stereo, phone_block, sizeof phone_block));
+    digamma_audio_volume(50);
+    digamma_audio_tick(4.060);
+    assert(phone_writes == writes + 6);
+    check_phone_pcm(-16384, 16383);
+    assert(!digamma_audio_active(0) && phone_closed == 4 && !phone_handle);
+    assert(!audio.running && !counter(&native_opened) && !counter(&probes));
+}
+
+#ifdef TEST_FRUITBASKET_MIX
+#include "mix.h"
+
+static void check_radio_mix(void)
+{
+    // A stereo radio client stays on the TV while audiod feeds the v8 speaker buses.
+    static struct stream radio = {.route = SPK_TV, .vol = 32768, .padvol = -1, .version = 7};
+    static struct stream app = {.route = SPK_TV | SPK_PAD, .vol = 32768, .padvol = -1, .version = 8};
+    const enum digamma_speakers routes[] = {SPEAKERS_TV, SPEAKERS_CONTROLLER, SPEAKERS_BOTH};
+    enum { PLAYING, MUTED, RESUMED, STOPPED, STEPS,
+           RADIO_FRAMES = grain * STEPS * (sizeof routes / sizeof *routes) };
+    _Static_assert(grain % GRAIN == 0 && RADIO_FRAMES >= 4800 && RADIO_FRAMES <= RCAP,
+                   "radio needs the speaker service's initial stereo buffer");
+    int16_t music[2 * RADIO_FRAMES], game[2 * grain];
+    for (int i = 0; i < RADIO_FRAMES; ++i) {
+        music[2*i] = 1000 + i;       // Distinct samples reveal skips or restarted playback.
+        music[2*i+1] = -800 - i;
+    }
+    for (int i = 0; i < grain; ++i) {
+        game[2*i] = 1000 + 2*i;
+        game[2*i+1] = -400;         // Nonzero controller downmix of 300 + i.
+    }
+    enqueue(&radio, music, RADIO_FRAMES, 0);
+    int pos = 0;
+    double now = 4.1;
+    for (size_t r = 0; r < sizeof routes / sizeof *routes; ++r) {
+        assert(!digamma_audio_set_output(OUTPUT_PHONE, routes[r]));
+        assert(!digamma_audio_active(1));
+        for (int step = PLAYING; step < STEPS; ++step) {
+            if (step == STOPPED) assert(!digamma_audio_active(0));
+            digamma_audio_volume(step == MUTED ? 0 : 100);
+            int writes = phone_writes;
+            digamma_audio_feed(game, grain, rate, channels);
+            digamma_audio_tick(now);
+            now += 0.012;
+            if (step == STOPPED) {
+                assert(phone_writes == writes && !phone_handle);
+            } else {
+                assert(phone_ready && phone_writes == writes + 1 && phone_flags == (unsigned)routes[r]);
+                // Model audiod at unity gain and zero delay. Use Digamma's actual SDK write.
+                int16_t buses[3 * grain];
+                for (int i = 0; i < grain; ++i) {
+                    int l = phone_block[2*i], right = phone_block[2*i+1];
+                    buses[3*i] = phone_flags & PHONE_AUDIO_TV ? l : 0;
+                    buses[3*i+1] = phone_flags & PHONE_AUDIO_TV ? right : 0;
+                    buses[3*i+2] = phone_flags & PHONE_AUDIO_PAD ? (l + right) / 2 : 0;
+                }
+                enqueue(&app, buses, grain, 1);
+            }
+            const int audible = step == PLAYING || step == RESUMED;
+            const int tv = audible && routes[r] != SPEAKERS_CONTROLLER;
+            const int pad = audible && routes[r] != SPEAKERS_TV;
+            for (int part = 0; part < grain; part += GRAIN) {
+                struct mix out = {0};
+                assert(mix_stream(&radio, &out) == SPK_TV);
+                assert(mix_stream(&app, &out) == ((tv ? SPK_TV : 0) | (pad ? SPK_PAD : 0)));
+                for (int i = 0; i < GRAIN; ++i, ++pos) {
+                    int frame = part + i;
+                    assert(clip(out.tv[2*i]) == music[2*pos] + (tv ? game[2*frame] : 0));
+                    assert(clip(out.tv[2*i+1]) == music[2*pos+1] + (tv ? game[2*frame+1] : 0));
+                    assert(clip(out.pad[i]) == (pad ? 300 + frame : 0));
+                }
+            }
+            assert(radio.playing && radio.count == RADIO_FRAMES - pos && !app.count);
+        }
+    }
+    assert(pos == RADIO_FRAMES && !counter(&native_opened) && !counter(&probes));
+    puts("Passed FruitBasket speaker mix with continuous radio through TV, controller, both, mute and stop");
+}
+#endif
+
 int main(void)
 {
+    app_thread = pthread_self();
     check_interpolation();
+    check_phone();
+    check_phone_volume();
+#ifdef TEST_FRUITBASKET_MIX
+    check_radio_mix();
+#endif
+    assert(!digamma_audio_set_output(OUTPUT_PS5, SPEAKERS_TV));
 
     receiver(1);   // The peer sees the lease, but cannot yet play audio.
     digamma_audio_volume(50);
@@ -309,50 +533,29 @@ int main(void)
 
     assert(digamma_audio_active(0) == 0);
     wait_count(&native_closed, 4);
-    int direct_before_source = counter(&native_opened);
-    int probe_before_source = counter(&sent_silence);
-    assert(digamma_audio_set_fruitymusic(1) == 0 && local_read);
-    int16_t block[grain * channels];
-    local_read(block);
-    assert(block[0] == 0 && block[1] == 0);
-    assert(digamma_audio_active(1) == 0);
-    feed_mono(1200);
-    local_read(block);
-    assert(block[0] == 900 && block[1] == 900);
-    assert(!strcmp(digamma_audio_status(), "Game audio streaming to FruityMusic"));
-    digamma_audio_stats(&stats);
-    assert(stats.input_frames == 4096 && stats.output_frames == grain && stats.peak == 900);
-    // Changes also apply to samples queued before the adjustment.
-    digamma_audio_volume(25);
-    local_read(block);
-    for (size_t i = 0; i < grain * channels; ++i) assert(block[i] == 300);
-    digamma_audio_volume(0);
-    local_read(block);
-    for (size_t i = 0; i < grain * channels; ++i) assert(!block[i]);
-    digamma_audio_volume(150);
-    local_read(block);
-    for (size_t i = 0; i < grain * channels; ++i) assert(block[i] == 1200);
-    assert(digamma_audio_active(0) == 0 && digamma_audio_active(1) == 0);
-    int16_t stereo[start_buffer * channels];
-    for (size_t i = 0; i < start_buffer; ++i) {
-        stereo[2*i] = INT16_MIN;
-        stereo[2*i+1] = INT16_MAX;
-    }
-    digamma_audio_feed(stereo, start_buffer, rate, channels);
-    local_read(block);
-    assert(!memcmp(stereo, block, sizeof block));
+    // The legacy worker remains alive but must stay idle while Phone owns playback.
+    const int direct_before = counter(&native_opened), probes_before = counter(&probes);
+    const int writes_before = phone_writes;
+    const int closed_before = phone_closed;
+    assert(!digamma_audio_set_output(OUTPUT_PHONE, SPEAKERS_CONTROLLER));
+    assert(!digamma_audio_active(1));
     digamma_audio_volume(50);
-    local_read(block);
-    for (size_t i = 0; i < grain; ++i)
-        assert(block[2*i] == -16384 && block[2*i+1] == 16383);
-    assert(counter(&native_opened) == direct_before_source && counter(&sent_silence) == probe_before_source);
-    assert(digamma_audio_active(0) == 0);
-    local_read(block);
-    for (size_t i = 0; i < grain * channels; ++i) assert(!block[i]);
-    assert(digamma_audio_set_fruitymusic(0) == 0 && !local_read);
+    feed_mono(1400);
+    digamma_audio_tick(5.0);
+    assert(phone_flags == (PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN));
+    assert(phone_writes == writes_before + 1);
+    check_phone_pcm(700, 700);
+    phone_ready = 0;
+    digamma_audio_tick(5.012);
+    assert(phone_writes == writes_before + 2);
+    digamma_audio_stats(&stats);
+    assert(stats.output_frames == grain);
     digamma_audio_shutdown();
+    assert(phone_closed == closed_before + 1 && !phone_handle);
+    assert(counter(&native_opened) == direct_before && counter(&probes) == probes_before);
+    assert(digamma_audio_set_output(OUTPUT_PHONE, SPEAKERS_TV) == -1);
     assert(digamma_audio_active(1) == -1);
-    puts("Passed interpolation, per-route gain, exclusive FruityMusic and Plexify routing, PS5 fallback and mute/release");
+    puts("Passed Phone speakers, pacing, retries and flush, interpolation, per-route gain, Plexify and PS5 fallback");
 }
 """
 
@@ -360,7 +563,14 @@ int main(void)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="clang")
+    parser.add_argument("--fruitbasket", type=Path, help="also test the speaker mixer in a FruitBasket 0.2.9 checkout")
     args = parser.parse_args()
+    mixer_flags = []
+    if args.fruitbasket:
+        audiod = args.fruitbasket / "sdk/audiod"
+        if not (audiod / "mix.h").is_file():
+            parser.error(f"Cannot find FruitBasket's speaker mixer in {audiod}")
+        mixer_flags = ["-DTEST_FRUITBASKET_MIX", "-I", audiod]
     source = (ROOT / "audio.c").read_text(encoding="utf-8")
     portable_body = source[source.index("/* Ordinary PS5 AudioOut ABI"):]
     with tempfile.TemporaryDirectory() as folder:
@@ -369,7 +579,7 @@ def main():
         result = scratch / "audio-test.exe"
         test.write_text(PRELUDE + portable_body + HARNESS, encoding="utf-8")
         subprocess.run([args.cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-I", ROOT, test, "-pthread", "-o", result], check=True)
+                        "-I", ROOT, *mixer_flags, test, "-pthread", "-o", result], check=True)
         # LLVM-MinGW ships the pthread runtime alongside Clang.
         env = dict(os.environ)
         if Path(args.cc).parent != Path("."):

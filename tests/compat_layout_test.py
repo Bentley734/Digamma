@@ -106,11 +106,11 @@ def main():
         widgets = find(tree, lambda n: n[1] == "Item" and kids(n, "LayoutParams"))
         assert len(widgets) <= (500 if dedicated else 625), len(widgets)
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.10"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.11"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
-        options = ["STYLE", "THEME", "SCALING", "OUTPUT", "BUTTONS", "SPEED", "VOLUME", "AUDIO", "AUDIO_ROUTE"]
+        options = ["STYLE", "THEME", "SCALING", "OUTPUT", "BUTTONS", "SPEED", "VOLUME", "AUDIO"]
         assert re.findall(r"EV_DIGAMMA_(\w+)", header) == [
             *(f"SYS{i}" for i in range(6)), "REFRESH", "PREV", "NEXT",
             *(f"CART{i}" for i in range(5)), *options]
@@ -336,12 +336,11 @@ def main():
             assert values(gate, "Path") == ["BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE()]
             assert attribute(kid(kid(gate, "Converter"), "TargetValue"), "value") == 3
             assert "adjust" in values(button, "Name") and "selectable" in values(button, "Name")
-        # Exactly one speed, one mute state and one output are visible.
-        for state in range(12):
+        # Exactly one speed and one sound setting are visible.
+        for state in range(10):
             shown = visible(settings, {ui.PAGE(): 3, ui.INT(1): state})
             assert {n for n in shown if n.startswith("DIGAMMA_") and n[-1].isdigit()} == {
-                f"DIGAMMA_SPEED_{state // 4}", f"DIGAMMA_AUDIO_{(state // 2) % 2}",
-                f"DIGAMMA_AUDIO_ROUTE_{state % 2}"}
+                f"DIGAMMA_SPEED_{state // 2}", f"DIGAMMA_AUDIO_{state % 2}"}
         for flag in (0, 1):
             shown = visible(home, {ui.PAGE(): 0, ui.INT(0): 8 * flag, ui.INT(1): flag})
             assert ("ResumeGame_P0" in shown) == ("LibraryNotice" in shown) == bool(flag)

@@ -1,5 +1,5 @@
 #include "audio.h"
-#include "fruitymusic.h"
+#include "phone.h"
 
 #include <netinet/in.h>
 #include <pthread.h>
@@ -53,7 +53,7 @@ struct peer {
 };
 
 enum route { no_route, negotiating, native, plexify };
-enum status { silent, starting, using_background, using_main, using_plexify, unavailable, waiting_for_plexify };
+enum status { silent, starting, using_background, using_main, using_plexify, unavailable, waiting_for_plexify, using_phone, phone_unavailable };
 
 static struct {
     pthread_mutex_t lock;
@@ -62,7 +62,10 @@ static struct {
     enum status status;
     int active, running, stopping;
     int volume_percent;
-    int fruitymusic_enabled, fruitymusic_error, fruitymusic_primed;
+    enum digamma_output output;
+    int phone_handle;
+    enum digamma_speakers speakers;
+    double phone_next;
     uint64_t session;
     size_t read, count;
     unsigned source_rate, source_channels, phase;
@@ -260,15 +263,50 @@ static void record_output(const int16_t block[grain * channels], int samples)
     }
 }
 
-static void fruitymusic_pcm(int16_t block[grain * channels])
+/* Keep SDK calls on the app thread. Allow one block of lead and keep
+ * only the latest two video frames when the emulator catches up. */
+static void pump_phone(double now)
 {
-    pthread_mutex_lock(&audio.lock);
-    if (audio.active && audio.fruitymusic_enabled) {
-        audio.fruitymusic_primed = fill_block(block, audio.fruitymusic_primed);
-        record_output(block, audio.fruitymusic_primed);
-    } else {
-        memset(block, 0, grain * channels * sizeof *block);
+#ifdef PHONE_AUDIO_TV
+    if (audio.output != OUTPUT_PHONE || !audio.active || now < audio.phone_next) return;
+    if (audio.phone_handle <= 0) {
+        audio.phone_handle = phone_audio_open((unsigned)audio.speakers | PHONE_AUDIO_APP_SHOWN);
+        if (audio.phone_handle <= 0) {
+            audio.status = phone_unavailable;
+            audio.phone_next = now + 1;
+            return;
+        }
+        audio.phone_next = 0;
     }
+    if (audio.count > 3 * grain) {
+        audio.read = (audio.read + audio.count - 3 * grain) % capacity;
+        audio.count = 3 * grain;
+    }
+    if (audio.count < grain) return;
+    int16_t block[grain * channels];
+    fill_block(block, 1);
+    int sent = phone_audio_write(audio.phone_handle, block, grain);
+    if (sent == grain) {
+        audio.status = using_phone;
+        record_output(block, 1);
+    } else {
+        audio.status = phone_unavailable;
+        audio.stats.output_error = sent;
+    }
+    const double duration = (double)grain / rate;
+    if (audio.phone_next < now - duration) audio.phone_next = now - duration;
+    audio.phone_next += duration;
+#else
+    (void)now;
+#endif
+}
+
+void digamma_audio_tick(double now)
+{
+    /* The worker and the emulator can both touch the sample queue.
+     * All FruitBasket calls stay on the main thread and are nonblocking. */
+    pthread_mutex_lock(&audio.lock);
+    pump_phone(now);
     pthread_mutex_unlock(&audio.lock);
 }
 
@@ -296,7 +334,7 @@ static void *playback(void *ignored)
             next = deadline = 0;
             fraction = 0;
         }
-        if (!audio.active || audio.fruitymusic_enabled) {
+        if (!audio.active || audio.output != OUTPUT_PS5) {
             pthread_cond_wait(&audio.update, &audio.lock);
             continue;
         }
@@ -409,43 +447,45 @@ static void *playback(void *ignored)
 
 static void new_session(int enable)
 {
+#ifdef PHONE_AUDIO_TV
+    if (audio.phone_handle > 0) {
+        phone_audio_close(audio.phone_handle);
+        audio.phone_handle = 0;
+    }
+    audio.phone_next = 0;
+#endif
     audio.active = enable;
     audio.status = enable ? starting : silent;
     ++audio.session;
     audio.read = audio.count = audio.phase = 0;
     audio.have_previous = 0;
-    audio.fruitymusic_primed = 0;
     audio.stats = (struct digamma_audio_stats){0};
     pthread_cond_signal(&audio.update);
 }
 
-int digamma_audio_set_fruitymusic(int enabled)
+int digamma_audio_set_output(enum digamma_output output, enum digamma_speakers speakers)
 {
     pthread_mutex_lock(&audio.lock);
-    if (audio.active || audio.stopping) {
+    if (audio.active || audio.stopping ||
+        (output != OUTPUT_PS5 && output != OUTPUT_PHONE) ||
+        speakers < SPEAKERS_TV || speakers > SPEAKERS_BOTH ||
+        (output == OUTPUT_PS5 && speakers != SPEAKERS_TV)) {
         pthread_mutex_unlock(&audio.lock);
         return -1;
     }
-    audio.fruitymusic_enabled = !!enabled;
+    audio.output = output;
+    audio.speakers = speakers;
     pthread_mutex_unlock(&audio.lock);
-
-    int result = 0;
-    if (enabled) result = fruitymusic_start(fruitymusic_pcm);
-    else fruitymusic_stop();
-
-    pthread_mutex_lock(&audio.lock);
-    audio.fruitymusic_error = result != 0;
-    pthread_mutex_unlock(&audio.lock);
-    return result;
+    return 0;
 }
 
 int digamma_audio_active(int active)
 {
     int result = 0;
     pthread_mutex_lock(&audio.lock);
-    if (audio.stopping || (audio.fruitymusic_enabled && audio.fruitymusic_error)) result = active ? -1 : 0;
+    if (audio.stopping) result = active ? -1 : 0;
     else {
-        if (active && !audio.fruitymusic_enabled && !audio.running) {
+        if (active && audio.output == OUTPUT_PS5 && !audio.running) {
             result = pthread_create(&audio.thread, NULL, playback, NULL);
             audio.running = result == 0;
         }
@@ -462,7 +502,6 @@ void digamma_audio_shutdown(void)
     audio.stopping = 1;
     new_session(0);
     pthread_mutex_unlock(&audio.lock);
-    fruitymusic_stop();
     if (join) pthread_join(audio.thread, NULL);
 }
 
@@ -476,13 +515,12 @@ const char *digamma_audio_status(void)
         "Game audio through Plexify",
         "PS5 audio output unavailable",
         "Waiting for Plexify audio",
+        "Game audio through Phone",
+        "Phone audio unavailable",
     };
     pthread_mutex_lock(&audio.lock);
     const char *label = labels[audio.status];
-    int live_source = audio.fruitymusic_enabled && audio.active;
     pthread_mutex_unlock(&audio.lock);
-    if (live_source) return fruitymusic_streaming() ? "Game audio streaming to FruityMusic"
-                                                    : "Waiting for FruityMusic to play Digamma Live";
     return label;
 }
 

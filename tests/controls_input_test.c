@@ -13,52 +13,74 @@ static uint16_t tick(struct digamma_l1_input *l1, double now, uint16_t held, uin
     return pressed & DIGAMMA_SELECT;
 }
 
-static void check_stick(int direct)
+static void check_stick(void)
 {
-    uint16_t action = direct ? DIGAMMA_START : FB_DIGAMMA_R2;
     struct digamma_l1_input select = {.phase = DIGAMMA_L1_READY};
     struct digamma_l3_input stick = {0};
-    uint16_t held = FB_DIGAMMA_L3, pressed = held;
-    digamma_l3_filter(&stick, &select, 1.0, direct, 1, &held, &pressed);
-    assert(!held && !pressed);
-    digamma_l3_filter(&stick, &select, 1.02, direct, 1, &held, &pressed);
-    assert(!held && pressed == action); /* quick tap */
-    held = pressed = FB_DIGAMMA_L3;
-    digamma_l3_filter(&stick, &select, 2.0, direct, 1, &held, &pressed);
-    assert(!held && !pressed);
-    held = FB_DIGAMMA_L3;
-    digamma_l3_filter(&stick, &select, 2.1, direct, 1, &held, &pressed);
-    assert(held == action && pressed == action);
-    held = pressed = 0;
-    digamma_l3_filter(&stick, &select, 2.2, direct, 1, &held, &pressed);
-    assert(!held && !pressed);
-
+    uint16_t held = 0, pressed = FB_DIGAMMA_L3;
+    digamma_l3_filter(&stick, &select, 1, &held, &pressed);
+    assert(!held && pressed == FB_DIGAMMA_R2);
     assert(!tick(&select, 3.0, DIGAMMA_SELECT, DIGAMMA_SELECT));
     held = DIGAMMA_SELECT | FB_DIGAMMA_L3;
     pressed = FB_DIGAMMA_L3;
-    digamma_l3_filter(&stick, &select, 3.01, direct, 1, &held, &pressed);
+    digamma_l3_filter(&stick, &select, 1, &held, &pressed);
     assert(!tick(&select, 3.01, held, pressed));
     held = FB_DIGAMMA_L3;
-    digamma_l3_filter(&stick, &select, 3.12, direct, 1, &held, &pressed);
-    assert(held == FB_DIGAMMA_L3 && pressed == held);
-    assert(!tick(&select, 3.12, held, pressed)); /* no phantom Select */
+    pressed = 0;
+    digamma_l3_filter(&stick, &select, 1, &held, &pressed);
+    assert(held == FB_DIGAMMA_L3 && !pressed);
+    assert(!tick(&select, 3.12, held, pressed));
     held = pressed = 0;
-    digamma_l3_filter(&stick, &select, 3.2, direct, 1, &held, &pressed);
+    digamma_l3_filter(&stick, &select, 1, &held, &pressed);
     assert(!held && !pressed);
+}
+
+static void check_upstream(void)
+{
+    const uint16_t options = 0x0008u, r1 = 0x0800u, l3 = 0x0002u, circle = 0x2000u, cross = 0x4000u;
+    for (unsigned profile = 0; profile < 3; ++profile) {
+        assert(digamma_game_buttons(0, options, DIGAMMA_GBA, profile, 1, 0) == DIGAMMA_START);
+        assert(!digamma_game_buttons(0, options, DIGAMMA_GBA, profile, 0, 0));
+        uint16_t right = digamma_from_phone_pad(r1);
+        assert(digamma_game_buttons(right, r1, DIGAMMA_SNES, profile, 1, 0) == FB_DIGAMMA_R2);
+        assert(digamma_game_buttons(right, r1, DIGAMMA_GBA, profile, 0, 0) == DIGAMMA_START);
+        /* L3 fast-forward cannot also press SNES Y or Genesis Z. */
+        assert(!digamma_game_buttons(digamma_from_phone_pad(l3), l3, DIGAMMA_SNES, profile, 1, 0));
+        assert(digamma_game_buttons(digamma_from_phone_pad(l3), l3, DIGAMMA_GENESIS, profile, 0, 1) == FB_DIGAMMA_R2);
+    }
+    const uint16_t both = digamma_from_phone_pad(circle | cross);
+    assert(digamma_game_buttons(both, circle | cross, DIGAMMA_NES, 0, 1, 0) == (DIGAMMA_A | DIGAMMA_B));
+    assert(digamma_game_buttons(digamma_from_phone_pad(circle), circle, DIGAMMA_GBA, 2, 1, 0) == DIGAMMA_A);
+    assert(digamma_game_buttons(both, circle | cross, DIGAMMA_SNES, 1, 1, 0) == (FB_DIGAMMA_TRIANGLE | FB_DIGAMMA_L3));
 }
 
 int main(void)
 {
     for (unsigned mask = 0; mask < 65536; ++mask)
         assert(digamma_from_phone_pad(mask) == digamma_from_phone_pad(mask ^ 0x0200u));
-    check_stick(0);
-    check_stick(1);
+    check_stick();
+    check_upstream();
     assert(digamma_square_triangle(DIGAMMA_B) == DIGAMMA_A);
     assert(digamma_square_triangle(FB_DIGAMMA_TRIANGLE) == DIGAMMA_B);
     assert(digamma_square_triangle(DIGAMMA_A) == FB_DIGAMMA_TRIANGLE);
     const uint16_t other = DIGAMMA_RIGHT | DIGAMMA_START | DIGAMMA_SELECT | FB_DIGAMMA_L2 | FB_DIGAMMA_L3;
     assert(digamma_square_triangle(other | DIGAMMA_B | FB_DIGAMMA_TRIANGLE) ==
            (other | DIGAMMA_A | DIGAMMA_B));
+
+    assert(digamma_standard(FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == DIGAMMA_B);
+    assert(digamma_standard(DIGAMMA_A, DIGAMMA_GBA) == DIGAMMA_A);  // Cross
+    assert(digamma_standard(DIGAMMA_B | FB_DIGAMMA_TRIANGLE, DIGAMMA_NES) == 0);
+    assert(digamma_standard(FB_DIGAMMA_TRIANGLE | DIGAMMA_B, DIGAMMA_SNES) == (FB_DIGAMMA_TRIANGLE | FB_DIGAMMA_L3));
+    assert(digamma_standard(DIGAMMA_B | DIGAMMA_A | FB_DIGAMMA_CIRCLE, DIGAMMA_GENESIS) ==
+           (DIGAMMA_A | DIGAMMA_B | FB_DIGAMMA_TRIANGLE));
+    assert(digamma_standard(other | FB_DIGAMMA_CIRCLE, DIGAMMA_GB) == (other | DIGAMMA_B));
+    assert(digamma_square_triangle(FB_DIGAMMA_CIRCLE) == FB_DIGAMMA_L3);  // SNES Y, Genesis Z
+    assert(digamma_standard(FB_DIGAMMA_TRIANGLE, DIGAMMA_GENESIS) == FB_DIGAMMA_L3);  // Genesis Z
+
+    assert(digamma_standard(digamma_swap_cross_circle(DIGAMMA_A), DIGAMMA_GB) == DIGAMMA_B);  // Cross B
+    assert(digamma_standard(digamma_swap_cross_circle(FB_DIGAMMA_CIRCLE), DIGAMMA_GBA) == DIGAMMA_A);  // Circle A
+    assert(digamma_standard(digamma_swap_cross_circle(DIGAMMA_A), DIGAMMA_GENESIS) == FB_DIGAMMA_TRIANGLE);  // Cross C
+    assert(digamma_swap_cross_circle(other) == other);
 
     struct digamma_l1_input l1 = {0};
     assert(!tick(&l1, 1.0, DIGAMMA_SELECT, DIGAMMA_SELECT));

@@ -6,6 +6,7 @@ enum {
     FB_DIGAMMA_L2 = 1u << 9,
     FB_DIGAMMA_R2 = 1u << 10,
     FB_DIGAMMA_L3 = 1u << 11,
+    FB_DIGAMMA_CIRCLE = 1u << 12,
 };
 
 // R2 belongs to GTA. FB_DIGAMMA_R2 is a logical core input, supplied by
@@ -22,5 +23,6 @@ static inline uint16_t digamma_from_phone_pad(uint16_t pad)
                      ((!!(pad & 0x0800u)) << 7) |
                      (pad & 0x1000u ? FB_DIGAMMA_TRIANGLE : 0) |
                      (pad & 0x0100u ? FB_DIGAMMA_L2 : 0) |
-                     (pad & 0x0002u ? FB_DIGAMMA_L3 : 0));
+                     (pad & 0x0002u ? FB_DIGAMMA_L3 : 0) |
+                     (pad & 0x2000u ? FB_DIGAMMA_CIRCLE : 0));
 }

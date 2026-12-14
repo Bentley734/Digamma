@@ -256,9 +256,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.10",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.11",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Launch games directly with Cross and hide the control guide until Select is held",
+    changes="FruitBasket app audio, Options as Start and new controller settings",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 
@@ -316,7 +316,7 @@ def setting(event, slot=None, *, choices=(), shift=0):
         content.insert(0, ui.rect("StyleSurface", "COLOR_BACKGROUND_XDARK", radius=14, alpha=82))
     elif choices:
         for index, title in enumerate(choices):
-            states = [i for i in range(12) if (i >> shift) % len(choices) == index]
+            states = [i for i in range(10) if (i >> shift) % len(choices) == index]
             content.append(choice_label(f"{event}_{index}", title, states))
     else:
         if slot == 0:
@@ -377,10 +377,9 @@ def settings_page():
         setting("SCALING", 1),
         setting("OUTPUT", 2),
         setting("BUTTONS", 3),
-        setting("SPEED", choices=("Fast-forward · 2x", "Fast-forward · 4x", "Fast-forward · 8x"), shift=2),
+        setting("SPEED", choices=tuple(f"Fast-forward · {speed}x" for speed in (2, 4, 8, 1.5, 3)), shift=1),
         setting("VOLUME", 4),
-        setting("AUDIO", choices=("Game audio · On", "Game audio · Muted"), shift=1),
-        setting("AUDIO_ROUTE", choices=("Output · PS5", "Output · FruityMusic")),
+        setting("AUDIO", choices=("Sound · TV", "Sound · None")),
         ui.panel("SettingsGuide", [
             ui.rect("GuideTint", BLACK, radius=18, alpha=72),
             line("SettingsHelp", "Left / right   Change value     Circle   Back", size=29,

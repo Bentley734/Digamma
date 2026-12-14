@@ -77,16 +77,20 @@ def gameplay_image(name, texture, width, top, states):
     return image
 
 
+CONTROL_SLOTS = (3, 4, 8, 9, 7)
+
+
 def controls_card():
+    # Plain single lines avoid the phone's narrow rich-text wrapping.
     information = ui.stack("ControlLabels", [
-        line("CartridgeTitle", size=37, slot=0, width=720, height=60, align="CENTER"),
-        line("ControlRow1", size=29, slot=3, width=710, height=76, align="CENTER", wrap=True, rich=True),
-        line("ControlRow2", size=29, slot=4, width=710, height=76, align="CENTER", wrap=True, rich=True),
-        line("AudioShortcut", size=28, slot=2, width=710, height=54, align="CENTER", color=ACCENT),
-    ], ui.LP(ha="HALIGN_CENTER", m=(0, 15, 0, 0)), padding=0)
+        line("CartridgeTitle", size=36, slot=0, width=720, height=60, align="CENTER"),
+        *[line(f"ControlRow{i + 1}", size=30, slot=slot, width=740, height=48, align="CENTER")
+          for i, slot in enumerate(CONTROL_SLOTS)],
+        line("AudioShortcut", size=29, slot=2, width=740, height=52, align="CENTER", color=ACCENT),
+    ], ui.LP(ha="HALIGN_CENTER", m=(0, 16, 0, 0)), padding=0)
     hint = ui.panel(
         "ControllerOverlay", [ui.rect("HintBackdrop", BLACK, radius=20, alpha=94), information],
-        ui.LP(798, 290, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
+        ui.LP(798, 60 + 48 * len(CONTROL_SLOTS) + 52 + 40, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
     )
     return show_when(hint, ui.INT(6), 1)
 
@@ -181,9 +185,9 @@ class DigammaLayout(App):
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.10",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.11",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Launch games directly with Cross and hide the control guide until Select is held",
+    changes="FruitBasket app audio, Options as Start and new controller settings",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 
@@ -294,9 +298,9 @@ def settings_page():
         setting("DIGAMMA_OUTPUT", "Video", 2),
         setting("DIGAMMA_BUTTONS", "Buttons", 3),
         setting("DIGAMMA_SPEED", "Fast-forward", 8),
+        setting("DIGAMMA_FAST_KEY", "L3", 6),
+        setting("DIGAMMA_AUDIO", "Sound", 4),
         volume_row(),
-        setting("DIGAMMA_AUDIO", "Game audio", 4),
-        setting("DIGAMMA_AUDIO_ROUTE", "Output", 6),
     ], ui.LP(), padding=8)
 
 
@@ -319,7 +323,7 @@ def system_library():
         *(cartridge(index) for index in range(ROW_COUNT)),
         ui.panel("PlayGuide", [
             ui.rect("GuideTint", BLACK, radius=18, alpha=78),
-            line("GameShortcuts", "R3   Game tools     /     Hold R3   Fast-forward~n~L3 + R3   Switch Circle between B and Back",
+            line("GameShortcuts", "Hold L1   Controls      /      L1 + R3   Exit~n~R3   Game tools      /      L3   Fast-forward",
                  size=29, width=WIDTH - 38, height=102, wrap=True, rich=True, align="CENTER"),
         ], ui.LP(WIDTH, 108)),
     ], ui.LP(), padding=13)

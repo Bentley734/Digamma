@@ -16,8 +16,9 @@ static int requested = -1;
 int digamma_classic, digamma_hd, digamma_hd_wallpaper;
 void classic_event(int event);
 void phone_page(int n) { assert(!digamma_classic); requested = n; }
-static int shown, pad_available, audio_enabled, fruitymusic_enabled, pictures, pcm_batches;
-static int fail_music_start;
+static int shown, pad_available, audio_enabled, audio_ticks, pictures, pcm_batches;
+static enum digamma_output output;
+static enum digamma_speakers speakers;
 static uint32_t capabilities;
 static unsigned volume, wallpaper_updates, thumbnails, shell_tiles;
 static int skin_ready, wallpaper_ready;
@@ -152,12 +153,25 @@ int hdw_digamma_skin_ready(void) { return skin_ready && hdw_video_visible(); }
 int hdw_digamma_wallpaper_ready(void) { assert(digamma_hd_wallpaper); return wallpaper_ready; }
 
 void digamma_audio_volume(unsigned value) { assert(value <= 100); volume = value; }
-int digamma_audio_active(int active) { audio_enabled = active; return 0; }
-int digamma_audio_set_fruitymusic(int enabled)
+int digamma_audio_active(int active)
+{
+    if (active && (capabilities & (PH_CAP_OPTIONS | PH_CAP_AUDIO)))
+        assert((capabilities & PH_CAP_AUDIO) && output == OUTPUT_PHONE);
+    audio_enabled = active;
+    return 0;
+}
+void digamma_audio_tick(double time)
+{
+    assert(time == now);
+    if (audio_enabled) ++audio_ticks;
+}
+int digamma_audio_set_output(enum digamma_output route, enum digamma_speakers where)
 {
     assert(!audio_enabled);
-    if (enabled && fail_music_start) return -1;
-    fruitymusic_enabled = enabled;
+    assert((route == OUTPUT_PS5 && where == SPEAKERS_TV) ||
+           (route == OUTPUT_PHONE && where >= SPEAKERS_TV && where <= SPEAKERS_BOTH));
+    output = route;
+    speakers = where;
     return 0;
 }
 const char *digamma_audio_status(void) { return "Test output"; }
@@ -208,11 +222,14 @@ static void tools_test(void)
     tap(PHONE_PAD_CROSS);
     assert(volume == 95);
     tap(PHONE_PAD_DOWN);
+    assert(strstr(texts[3], "2x"));
+    tap(PHONE_PAD_RIGHT);
+    assert(strstr(texts[3], "3x"));
     tap(PHONE_PAD_RIGHT);
     assert(strstr(texts[3], "4x"));
     tap(PHONE_PAD_TRIANGLE);
     assert(audio_enabled && !values[6]);
-    buttons = edges = PHONE_PAD_R3;
+    buttons = edges = PHONE_PAD_L3;
     advance(90);
     assert(!audio_enabled && !values[6] && strstr(texts[5], "4x"));
     buttons = 0;
@@ -248,7 +265,7 @@ enum {
     C17_REFRESH, C17_PREV, C17_NEXT,
     C17_CART0, C17_CART1, C17_CART2, C17_CART3, C17_CART4,
     C17_STYLE, C17_THEME, C17_SCALING, C17_OUTPUT, C17_BUTTONS, C17_SPEED, C17_VOLUME,
-    C17_AUDIO, C17_AUDIO_ROUTE
+    C17_AUDIO
 };
 
 /* Check the actual values consumed by the HUD. Loading mode 120 is shared
@@ -442,23 +459,20 @@ static void classic_settings(void)
     classic_event(C17_BUTTONS);
     assert(!strcmp(texts[0], "Atomic Pink") && !strcmp(texts[1], "Scale · Fit"));
     assert(!strcmp(texts[2], "Video · Native") && !strcmp(texts[3], "Buttons · Square/Triangle"));
-    classic_event(C17_SPEED);
-    assert(values[1] == 4);
+    classic_event(C17_BUTTONS);
+    assert(!strcmp(texts[3], "Buttons · Standard"));
+    classic_event(PHONE_EV_LEFT | C17_BUTTONS);
+    assert(!strcmp(texts[3], "Buttons · Square/Triangle"));
+    for (int i = 1; i <= 6; ++i) {
+        classic_event(C17_SPEED);
+        assert(values[1] == 2 * (i % 5));
+    }
     classic_event(PHONE_EV_LEFT | C17_VOLUME);
     assert(volume == 95 && !strcmp(texts[4], "Volume · 95%"));
     classic_event(C17_AUDIO);
-    assert(values[1] == 6 && !volume);
-    fail_music_start = 1;
-    classic_event(C17_AUDIO_ROUTE);
-    assert(!fruitymusic_enabled && strstr(texts[5], "FruityMusic"));
-    assert(values[0] == GOLDEN_HOUR_DARK + MENU_STYLES && values[1] == 7);
-    classic_style(GOLDEN_HOUR_DARK);
-    check_wallpaper_transition(GOLDEN_HOUR_DARK);
-    fail_music_start = 0;
-    classic_event(PHONE_EV_LEFT | C17_AUDIO_ROUTE);
+    assert(values[1] == 3 && !volume);
     classic_menu(GOLDEN_HOUR_DARK);
-    classic_event(C17_AUDIO_ROUTE);
-    assert(values[1] == 7 && fruitymusic_enabled);
+    check_wallpaper_transition(GOLDEN_HOUR_DARK);
 
     /* Circle returns to Home. Reopening must repopulate the standalone page. */
     classic_event(C17_HOME);
@@ -466,11 +480,9 @@ static void classic_settings(void)
     assert(!values[1]);
     classic_event(C17_SETTINGS);
     classic_menu(GOLDEN_HOUR_DARK);
-    assert(values[1] == 7 && !strcmp(texts[0], "Atomic Pink"));
-    classic_event(PHONE_EV_LEFT | C17_AUDIO_ROUTE);
-    assert(values[1] == 6 && !fruitymusic_enabled);
+    assert(values[1] == 3 && !strcmp(texts[0], "Atomic Pink"));
     classic_event(PHONE_EV_LEFT | C17_AUDIO);
-    assert(values[1] == 4 && volume == 95);
+    assert(values[1] == 2 && volume == 95);
     classic_event(C17_VOLUME);
     classic_event(PHONE_EV_LEFT | C17_SPEED);
     classic_event(PHONE_EV_LEFT | C17_BUTTONS);
@@ -556,6 +568,7 @@ static void classic_flow(void)
     accelerator = edges = RAW_R2;
     advance(60);
     assert(pictures > 2 && audio_enabled && pcm_batches > 0);
+    assert(output == OUTPUT_PS5 && speakers == SPEAKERS_TV);
     int unpainted = 121 + (digamma_hd ? 0 : 2) + 6 * 4;  /* HD panel or legacy Atomic Pink, 4x GBC */
     assert(values[2] == unpainted && values[1] == idle);
     skin_ready = 1;
@@ -646,7 +659,8 @@ static void resume_classic(int from_upstream)
                                   : (from_upstream ? "Pocket Black" : "Atomic Pink");
     classic_event(C17_SETTINGS);
     classic_menu(style);
-    assert(!strcmp(texts[0], skin) && values[1] == 4);
+    assert(!strcmp(texts[0], skin) && values[1] == 2);
+    assert(!strcmp(texts[3], "Buttons · Standard"));
     assert(!strcmp(texts[4], from_upstream ? "Volume · 90%" : "Volume · 95%"));
     classic_event(C17_HOME);
     classic_menu(style);
@@ -654,10 +668,9 @@ static void resume_classic(int from_upstream)
     capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
     skin_ready = shown = pad_available = 1;
     int idle = digamma_hd ? HUD_SP : HUD_CLASSIC;
-    uint16_t select = from_upstream ? RAW_L2 : RAW_L1;
     classic_event(C17_PLAY);
     assert(values[2] == 120 && values[1] == idle);
-    buttons = edges = select;
+    buttons = edges = RAW_L1;
     advance(100);  /* A shoulder held across Quick Resume cannot open Help. */
     assert(!pictures && !audio_enabled && values[1] == idle && values[2] == 120);
     buttons = 0;
@@ -666,9 +679,9 @@ static void resume_classic(int from_upstream)
     int scale = from_upstream ? 5 : digamma_hd ? 3 : 4;
     int shape = digamma_hd || !from_upstream; /* SP on HD, Atomic Pink on legacy restart. */
     assert(values[2] == 121 + 2 * shape + 6 * scale + 36);
-    classic_guide(select, idle);
+    classic_guide(RAW_L1, idle);
     classic_release_guide(idle);
-    classic_tools(select, idle);
+    classic_tools(RAW_L1, idle);
     tap(RAW_CROSS);
     assert(strstr(texts[3], "again"));
     tap(RAW_CROSS);
@@ -693,6 +706,80 @@ static void upstream_styles(void)
     app_event(PHONE_EV_LEFT | EV_DIGAMMA_STYLE);
     assert(values[6] == VICE_PINK_DARK && !strcmp(texts[7], style_labels[VICE_PINK_DARK]));
     assert(wallpaper_updates == before + MENU_STYLES + 1 && !shell_tiles);
+}
+
+static void upstream_audio_ready(void)
+{
+    /* Options identifies a newer host even before the app audio service
+     * is ready. Gameplay continues without opening the legacy output. */
+    assert(pictures > 2 && !audio_enabled && !pcm_batches);
+    capabilities |= PH_CAP_AUDIO;
+    advance(60);
+    assert(output == OUTPUT_PHONE && speakers == SPEAKERS_BOTH);
+    assert(audio_enabled && audio_ticks && pcm_batches);
+
+    capabilities &= ~PH_CAP_AUDIO;
+    advance(2);
+    assert(!audio_enabled);
+    int before = pcm_batches, video = pictures;
+    advance(50);
+    assert(!audio_enabled && pcm_batches == before && pictures > video);
+    capabilities |= PH_CAP_AUDIO;
+    advance(60);
+    assert(audio_enabled && pcm_batches > before && output == OUTPUT_PHONE && speakers == SPEAKERS_BOTH);
+}
+
+static void upstream_exit(int destination)
+{
+    /* Neither part of the exit chord may leak to the calling menu. */
+    assert(requested == -1);
+    buttons = edges = PHONE_PAD_L1;
+    advance(8);
+    buttons |= PHONE_PAD_R3;
+    edges = PHONE_PAD_R3;
+    advance(10);
+    assert(requested == -1 && !audio_enabled);
+    buttons = PHONE_PAD_R3;
+    advance(4);
+    assert(requested == -1);
+    buttons = 0;
+    advance(4);
+    assert(requested == destination && !audio_enabled);
+    app_event(PHONE_EV_PAGE(destination));
+    requested = -1;
+}
+
+static void upstream_sound_settings(void)
+{
+    static const char *const labels[] = {"Sound · TV", "Sound · Controller", "Sound · Both", "Sound · None"};
+    static const int steps[] = {0, 1, 2, 3, 2, 1, 0, 3, 0, 1, 2};
+    /* The guide muted the game. Cycle in both directions, including wrap. */
+    int last = 3;
+    assert(!strcmp(texts[4], labels[last]));
+    for (unsigned i = 0; i < sizeof steps / sizeof *steps; ++i) {
+        int index = steps[i];
+        app_event(EV_DIGAMMA_AUDIO | (index == (last + 1) % 4 ? 0 : PHONE_EV_LEFT));
+        assert(!strcmp(texts[4], labels[index]) && !audio_enabled);
+        assert(volume == (index == 3 ? 0u : 95u));
+        if (index != 3) assert(output == OUTPUT_PHONE && speakers == (enum digamma_speakers)(index + 1));
+        last = index;
+    }
+}
+
+static void upstream_speed_settings(void)
+{
+    /* Start at the 4x target selected in Game tools. */
+    static const char *const next[] = {"8x", "1.5x", "2x", "3x", "4x"};
+    assert(strstr(texts[8], "4x") && strstr(texts[6], "L3") && strstr(texts[6], "Hold"));
+    for (unsigned i = 0; i < sizeof next / sizeof *next; ++i) {
+        app_event(EV_DIGAMMA_SPEED);
+        assert(strstr(texts[8], next[i]));
+    }
+    app_event(EV_DIGAMMA_FAST_KEY);
+    assert(strstr(texts[6], "Toggle"));
+    app_event(PHONE_EV_LEFT | EV_DIGAMMA_FAST_KEY);
+    assert(strstr(texts[6], "Hold"));
+    app_event(EV_DIGAMMA_FAST_KEY);
 }
 
 int main(int argc, char **argv)
@@ -723,6 +810,7 @@ int main(int argc, char **argv)
         app_event(PHONE_EV_PAGE(1));
         advance(100);
         assert(pictures && audio_enabled && ps5_state_exists(1));
+        assert(output == OUTPUT_PS5 && speakers == SPEAKERS_TV && strstr(texts[3], "R1 Start"));
         tap(PHONE_PAD_R3);
         tap(PHONE_PAD_CROSS);
         assert(strstr(texts[1], "again"));
@@ -735,14 +823,48 @@ int main(int argc, char **argv)
         assert(values[6] == GOLDEN_HOUR_DARK && !strcmp(texts[7], style_labels[GOLDEN_HOUR_DARK]));
         assert(strstr(texts[0], hd_save ? "Custom SP" : "Pocket Black") && strstr(texts[8], "4x"));
         assert(values[2] == (hd_save ? 2 : 1));
+        assert(!strcmp(texts[4], "Sound · TV"));
+        app_event(EV_DIGAMMA_AUDIO);
+        assert(!strcmp(texts[4], "Sound · None") && !volume);
+        app_event(EV_DIGAMMA_AUDIO);
+        assert(!strcmp(texts[4], "Sound · TV") && volume == 95);
         puts("Compat17 saves resumed on upstream.");
+        return 0;
+    }
+    if (!strncmp(mode, "upgrade-", 8)) {
+        /* 0.2.8 offers the mixer before Options capture was introduced.
+         * Old FruityMusic preferences must not change the selected route. */
+        capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD | PH_CAP_AUDIO;
+        shown = pad_available = 1;
+        app_event(PHONE_EV_PAGE(8));
+        assert(strstr(texts[3], mode[8] == '2' ? "Standard" : "Square/Triangle"));
+        assert(!strcmp(texts[4], "Sound · Both") && output == OUTPUT_PHONE);
+        app_event(PHONE_EV_LEFT | EV_DIGAMMA_AUDIO);
+        app_event(PHONE_EV_PAGE(0));
+        app_event(PHONE_EV_PAGE(3));
+        upstream_start(0);
+        advance(40);
+        assert(audio_enabled && speakers == SPEAKERS_CONTROLLER && strstr(texts[3], "R1 Start"));
+        capabilities &= ~PH_CAP_AUDIO;
+        advance(4);
+        assert(!audio_enabled && output == OUTPUT_PHONE);
+        capabilities |= PH_CAP_AUDIO;
+        advance(8);
+        assert(audio_enabled && output == OUTPUT_PHONE);
+        pad_available = 0;
+        advance(8);
+        assert(!audio_enabled);
+        pad_available = 1;
+        advance(8);
+        assert(audio_enabled);
+        puts("Old sound and shoulder settings migrated, mixer and pad recovery passed.");
         return 0;
     }
     if (argc == 3) {
         /* Cold start, after a separate process exits with a live game. */
         assert(values[6] == VICE_PINK_DARK);
         assert(values[1] && volume == 90 && strstr(texts[7], "Quick Resume") && strstr(texts[7], ".gbc"));
-        capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD;
+        capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD | PH_CAP_AUDIO | PH_CAP_OPTIONS;
         shown = pad_available = 1;
         accelerator = edges = PHONE_PAD_R2;
         app_event(PHONE_EV_PAGE(1));
@@ -754,6 +876,8 @@ int main(int argc, char **argv)
         app_event(PHONE_EV_PAGE(8));
         assert(values[6] == VICE_PINK_DARK && !strcmp(texts[7], style_labels[VICE_PINK_DARK]));
         assert(strstr(texts[8], "4x"));
+        assert(strstr(texts[3], "X/O swapped") && strstr(texts[6], "Toggle"));
+        assert(!strcmp(texts[4], "Sound · Both") && output == OUTPUT_PHONE && speakers == SPEAKERS_BOTH);
         assert(strstr(texts[0], "Rayquaza SP") && values[2] == 2 && strstr(texts[9], "90%"));
         puts("Quick Resume and settings survived a process restart.");
         return 0;
@@ -771,10 +895,10 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(3));
     assert(strstr(texts[5], "FruitBasket 0.2.5"));
     requested = -1;
-    capabilities |= PH_CAP_PAD;
+    capabilities |= PH_CAP_PAD | PH_CAP_OPTIONS;
     upstream_start(0);
     shown = pad_available = 1;
-    /* Keep R2 down across startup, both Circle profiles, the tools
+    /* Keep R2 down across startup, the exit chord, the tools
      * overlay, fast-forward, a restore and a controller reconnect. */
     accelerator = PHONE_PAD_R2;
     buttons = PHONE_PAD_CROSS;
@@ -783,31 +907,21 @@ int main(int argc, char **argv)
     assert(strstr(texts[5], "Release the controller") && !audio_enabled && !values[6]);
     buttons = 0;
     advance(60);
-    assert(pictures > 2 && audio_enabled && pcm_batches > 0);
+    upstream_audio_ready();
     memcpy(baseline, last_frame, sizeof baseline);
     buttons = edges = PHONE_PAD_RIGHT | PHONE_PAD_CROSS;
     advance(40);
     assert(memcmp(baseline, last_frame, sizeof baseline));
 
-    assert(strstr(texts[4], "Circle B"));
+    assert(strstr(texts[3], "D-pad") && strstr(texts[3], "Options Start"));
+    assert(strstr(texts[4], "Cross A") && strstr(texts[4], "Circle B"));
+    assert(strstr(texts[9], "Tap L1 Select") && strstr(texts[9], "L3"));
+    assert(strstr(texts[7], "R3") && strstr(texts[7], "Tools") && strstr(texts[7], "L1 + R3 Exit"));
     tap(PHONE_PAD_CIRCLE);
     assert(requested == -1 && audio_enabled);
-    buttons = edges = PHONE_PAD_L3;
-    advance(8);
-    buttons |= PHONE_PAD_R3;
-    edges = PHONE_PAD_R3;
-    advance(2);
-    buttons = 0;
-    advance(3);
-    assert(requested == -1 && strstr(texts[4], "Circle Back") && !values[6]);
-    buttons = edges = PHONE_PAD_CIRCLE;
-    advance(10);
-    assert(requested == -1 && !audio_enabled);
-    buttons = 0;
-    advance(4);
-    assert(requested == 3);
-    app_event(PHONE_EV_PAGE(3));
-    requested = -1;
+    tap(PHONE_PAD_OPTIONS);
+    assert(requested == -1 && audio_enabled && !values[6]);
+    upstream_exit(3);
     assert(values[0] == 1 && !values[1] && !strcmp(texts[7], "Game Boy Color"));
     browser_event(4);
     upstream_start(0);
@@ -820,6 +934,11 @@ int main(int argc, char **argv)
     requested = -1;
     app_event(PHONE_EV_PAGE(0));
     app_event(PHONE_EV_PAGE(3));
+    upstream_start(0);
+    advance(30);
+    tap(PHONE_PAD_R3);
+    assert(values[6] == 2 && !audio_enabled);
+    upstream_exit(3);
     upstream_start(0);
     advance(30);
     tools_test();
@@ -846,7 +965,11 @@ int main(int argc, char **argv)
 
     buttons = edges = PHONE_PAD_L1;
     advance(96);
-    assert(values[6] == 1);
+    assert(values[6] == 1 && strstr(texts[9], "Tap L1 Select") && strstr(texts[7], "L1 + R3 Exit"));
+    buttons |= PHONE_PAD_OPTIONS;
+    edges = PHONE_PAD_OPTIONS;
+    advance(4);
+    assert(audio_enabled && values[6] == 1);  /* Options cannot invoke the R1 mute shortcut. */
     buttons = PHONE_PAD_L1 | PHONE_PAD_R1;
     edges = PHONE_PAD_R1;
     advance(1);
@@ -859,20 +982,25 @@ int main(int argc, char **argv)
     assert(values[1] == 1);
     app_event(PHONE_EV_PAGE(8));
     assert(strstr(texts[0], "Pocket Black") && values[2] == 1);
-    assert(strstr(texts[1], "Integer") && strstr(texts[4], "Muted"));
+    assert(strstr(texts[1], "Integer") && !strcmp(texts[4], "Sound · None"));
     app_event(EV_DIGAMMA_THEME);
-    assert(strstr(texts[0], "Atomic Pink") && strstr(texts[4], "Muted"));
-    app_event(EV_DIGAMMA_AUDIO);
-    assert(strstr(texts[4], "On"));
-    assert(strstr(texts[6], "PS5"));
-    app_event(EV_DIGAMMA_AUDIO_ROUTE);
-    assert(strstr(texts[6], "FruityMusic") && fruitymusic_enabled);
+    assert(strstr(texts[0], "Atomic Pink") && !strcmp(texts[4], "Sound · None"));
+    upstream_sound_settings();
+    upstream_speed_settings();
+    app_event(EV_DIGAMMA_BUTTONS);
+    assert(strstr(texts[3], "Square/Triangle"));
     app_event(PHONE_EV_PAGE(0));
     assert(!strcmp(texts[1], "1") && values[1] == 1);
     app_event(PHONE_EV_PAGE(1));  // Resume from the start screen
     assert(values[1] && !values[6]);
     advance(30);
-    assert(audio_enabled && fruitymusic_enabled && strstr(texts[0], ".gbc") && !values[6]);
+    assert(audio_enabled && output == OUTPUT_PHONE && speakers == SPEAKERS_BOTH && strstr(texts[0], ".gbc") && !values[6]);
+    assert(strstr(texts[4], "Square A") && strstr(texts[4], "Triangle B"));
+    tap(PHONE_PAD_L3);
+    advance(90);
+    assert(!audio_enabled && !values[6] && strstr(texts[5], "4x"));
+    tap(PHONE_PAD_L3);
+    assert(audio_enabled && !values[6]);
 
     buttons = edges = PHONE_PAD_L1;
     advance(96);
@@ -889,8 +1017,7 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(0));
     assert(!audio_enabled);
     app_event(PHONE_EV_PAGE(8));
-    app_event(EV_DIGAMMA_AUDIO_ROUTE);
-    assert(strstr(texts[6], "PS5") && !fruitymusic_enabled);
+    assert(strstr(texts[6], "Toggle") && !strcmp(texts[4], "Sound · Both"));
     upstream_styles();
     app_event(PHONE_EV_LEFT | EV_DIGAMMA_VOLUME);
     assert(volume == 90 && values[5] == 90);
@@ -903,8 +1030,11 @@ int main(int argc, char **argv)
     app_event(EV_DIGAMMA_SCALING);
     assert(strstr(texts[0], "Rayquaza SP") && values[2] == 2 && shell_tiles == 0x1ff);
     app_event(EV_DIGAMMA_BUTTONS);
+    assert(strstr(texts[3], "X/O swapped"));
     app_event(EV_DIGAMMA_BUTTONS);
-    assert(strstr(texts[3], "L1/R1"));
+    assert(strstr(texts[3], "Standard"));
+    app_event(PHONE_EV_LEFT | EV_DIGAMMA_BUTTONS);
+    assert(strstr(texts[3], "X/O swapped"));
     assert(values[6] == VICE_PINK_DARK && !strcmp(texts[7], style_labels[VICE_PINK_DARK]));
     app_event(PHONE_EV_PAGE(0));
     assert(values[6] == VICE_PINK_DARK && strstr(texts[7], "Quick Resume"));
@@ -915,25 +1045,31 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(1));
     advance(50);
     assert(values[2] == 115 && !values[6] && audio_enabled);
-    buttons = edges = PHONE_PAD_L2;
+    buttons = edges = PHONE_PAD_L1;
     advance(94);
-    assert(values[6] == 1 && strstr(texts[4], "L2") && strstr(texts[4], "L3 Start"));
-    assert(strstr(texts[2], "L2 + R1"));
+    assert(values[6] == 1 && strstr(texts[4], "Circle A") && strstr(texts[4], "Cross B"));
+    assert(strstr(texts[2], "L1 + R1") && strstr(texts[9], "L3"));
     accelerator = 0;
     advance(5);
     accelerator = edges = PHONE_PAD_R2;
     advance(6);
     assert(audio_enabled && volume == 90 && values[6] == 1);
     for (int mute = 1; mute >= 0; --mute) {
-        buttons = PHONE_PAD_L2 | PHONE_PAD_R1;
+        buttons = PHONE_PAD_L1 | PHONE_PAD_R1;
         edges = PHONE_PAD_R1;
         advance(3);
         assert(audio_enabled == !mute);
-        buttons = PHONE_PAD_L2;
+        buttons = PHONE_PAD_L1;
         advance(3);
     }
     buttons = 0;
     advance(6);
+    assert(audio_enabled && !values[6]);
+    tap(PHONE_PAD_CIRCLE);
+    assert(requested == -1 && audio_enabled);
+    upstream_exit(0);
+    app_event(PHONE_EV_PAGE(1));
+    advance(30);
     assert(audio_enabled && !values[6]);
     puts("PS5 app flow passed with R2 held across launch, controls, mute, tools and fast-forward.");
 }

@@ -23,6 +23,7 @@ def main():
         return builder.link(out / f"{name}.exe", [*objects, library])
 
     run(executable("runtime", "tests/ps5_runtime_test.c"))
+    run(executable("controls", "tests/controls_input_test.c"))
     run(executable("frame", "tests/frame_test.c"))
     run(builder.link(out / "presentation.exe",
                      [builder.compile(s, flags) for s in ("tests/presentation_test.c", "presentation.c")],
@@ -33,6 +34,12 @@ def main():
 
     player = executable("player", "app.c", "ps5_states.c", "ps5_skins.c",
                         "tests/presentation_sync.c", "tests/app_flow_test.c", extra=("-DDIGAMMA_DUAL",))
+    for old_profile in (2, 3):
+        with TemporaryDirectory(dir=out) as scratch:
+            shutil.copytree(roms, Path(scratch) / "roms")
+            (Path(scratch) / "buttons").write_text(str(old_profile))
+            (Path(scratch) / "audio-output").write_text("1")
+            run(player, scratch, f"upgrade-{old_profile}")
     with TemporaryDirectory(dir=out) as scratch:
         shutil.copytree(roms, Path(scratch) / "roms")
         run(player, scratch)

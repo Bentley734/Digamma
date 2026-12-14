@@ -181,7 +181,7 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.10"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.11"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
@@ -272,7 +272,8 @@ def main():
             assert ("GameTools" in shown) == (mode == 2)
             assert ("SlotImage" in shown) == (mode == 2)
         for name, slot in (("GameplayStatus", 5), ("CartridgeTitle", 0), ("ControlRow1", 3),
-                           ("ControlRow2", 4), ("AudioShortcut", 2), ("ToolsGame", 0),
+                           ("ControlRow2", 4), ("ControlRow3", 8), ("ControlRow4", 9),
+                           ("ControlRow5", 7), ("AudioShortcut", 2), ("ToolsGame", 0),
                            ("SlotInformation", 1), ("ToolActions", 4)):
             caption(canvas, name, slot)
         assert texture(widget("ToolsSky")) == texture(wallpaper)
@@ -334,7 +335,7 @@ def main():
             assert {n for n in shown if n.startswith("BTN_DIGAMMA_CART")} == expected
 
         options = (("STYLE", 7), ("THEME", 0), ("SCALING", 1), ("OUTPUT", 2),
-                   ("BUTTONS", 3), ("SPEED", 8), ("VOLUME", 9), ("AUDIO", 4), ("AUDIO_ROUTE", 6))
+                   ("BUTTONS", 3), ("SPEED", 8), ("FAST_KEY", 6), ("AUDIO", 4), ("VOLUME", 9))
         events = ["REFRESH", "PREV", "NEXT", *carts, *(event for event, _ in options)]
         assert re.findall(r"\bEV_DIGAMMA_([A-Z0-9_]+)", header) == events
         rows = kids(kid(widget("SP_Options_P8"), "Children"), "Item")

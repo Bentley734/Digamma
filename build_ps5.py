@@ -19,7 +19,7 @@ from cores.snes import build as snes
 ROOT = Path(__file__).resolve().parent
 PLATFORM = "x86_64-sie-ps5"
 APP_SOURCES = (
-    "app.c", "ps5_runtime.c", "ps5_states.c", "ps5_skins.c", "audio.c", "emulation.c", "frame.c", "fruitymusic.c", "gb_core.c", "presentation.c",
+    "app.c", "ps5_runtime.c", "ps5_states.c", "ps5_skins.c", "audio.c", "emulation.c", "frame.c", "gb_core.c", "presentation.c",
     "rom_library.c", "save_file.c", "vendor/binjgb/common.c",
     "vendor/binjgb/emulator.c", "vendor/binjgb/memory.c",
 )
@@ -51,8 +51,8 @@ def build():
 
     version = re.search(r'^#define FB_VERSION\s+"(\d+)\.(\d+)\.(\d+)"',
                         (runtime / "proto.h").read_text(encoding="utf-8"), flags=re.M)
-    if not version or tuple(map(int, version.groups())) < (0, 2, 5):
-        parser.error("Use official FruitBasket 0.2.5 or newer")
+    if not version or tuple(map(int, version.groups())) < (0, 2, 9):
+        parser.error("Build with the official FruitBasket 0.2.9 SDK or newer")
 
     output = ROOT / "build/ps5"
     output.mkdir(parents=True, exist_ok=True)
@@ -120,7 +120,7 @@ def build():
     headers = ("-I", output, "-I", runtime)
     app_flags = (
         "-DDIGAMMA_DUAL",
-        "-DPHONE_LIVE_PAGE=1", "-DPHONE_LIVE_PAD=1",
+        "-DPHONE_LIVE_PAGE=1", "-DPHONE_LIVE_PAD=1", "-DPHONE_LIVE_OPTIONS=1",
         "-DDIGAMMA_HAVE_GBA", "-DDIGAMMA_HAVE_NES", "-DDIGAMMA_HAVE_SNES", "-DDIGAMMA_HAVE_GENESIS",
     )
     sources = [(source, ()) for source in APP_SOURCES]
@@ -170,7 +170,7 @@ def build():
     # layout and client are selected before any registration with the host.
     for requirement in manifest["requires"]:
         if requirement["name"].startswith("FruitBasket "):
-            requirement["name"] = "FruitBasket compat17 or upstream 0.2.5+"
+            requirement["name"] = "FruitBasket 0.2.9 recommended (0.2.5+ or compat17)"
     manifest.update(size=len(artifact), sha256=hashlib.sha256(artifact).hexdigest())
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
