@@ -8,7 +8,8 @@ enum {
     FB_DIGAMMA_L3 = 1u << 11,
 };
 
-// Translate the SDK's DualSense mask to the button order used by the cores.
+// R2 belongs to GTA. FB_DIGAMMA_R2 is a logical core input, supplied by
+// Digamma's selected button profile rather than the physical right trigger.
 static inline uint16_t digamma_from_phone_pad(uint16_t pad)
 {
     return (uint16_t)(((!!(pad & 0x0020u)) << 0) |
@@ -21,6 +22,5 @@ static inline uint16_t digamma_from_phone_pad(uint16_t pad)
                      ((!!(pad & 0x0800u)) << 7) |
                      (pad & 0x1000u ? FB_DIGAMMA_TRIANGLE : 0) |
                      (pad & 0x0100u ? FB_DIGAMMA_L2 : 0) |
-                     (pad & 0x0200u ? FB_DIGAMMA_R2 : 0) |
                      (pad & 0x0002u ? FB_DIGAMMA_L3 : 0));
 }

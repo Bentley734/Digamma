@@ -8,6 +8,8 @@
  * discards queued samples and releases any active Plexify lease. */
 int digamma_audio_set_fruitymusic(int enabled);  /* Change the source while game audio is idle. */
 int digamma_audio_active(int active);
+/* Gain for Digamma's PCM only. Values above 100 are clamped to unity. */
+void digamma_audio_volume(unsigned percent);
 void digamma_audio_feed(const int16_t *samples, size_t frames, unsigned rate, unsigned channels);
 void digamma_audio_shutdown(void);
 

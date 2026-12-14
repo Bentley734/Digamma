@@ -43,6 +43,9 @@ void gb_core_frame(uint8_t keys);
 void gb_core_set_audio(digamma_audio_sink sink);
 /* Borrow the row-major RGBA frame until the next load or close. */
 const uint8_t *gb_core_pixels(void);
+size_t gb_core_state_size(void);
+int gb_core_state_write(void *data, size_t size);
+int gb_core_state_read(const void *data, size_t size);
 /* Atomically write dirty battery RAM. Returns 0 on success. */
 int gb_core_save(void);
 /* Release the cartridge. Call gb_core_save first to retain battery RAM. */

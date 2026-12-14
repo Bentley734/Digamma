@@ -13,8 +13,46 @@ static uint16_t tick(struct digamma_l1_input *l1, double now, uint16_t held, uin
     return pressed & DIGAMMA_SELECT;
 }
 
+static void check_stick(int direct)
+{
+    uint16_t action = direct ? DIGAMMA_START : FB_DIGAMMA_R2;
+    struct digamma_l1_input select = {.phase = DIGAMMA_L1_READY};
+    struct digamma_l3_input stick = {0};
+    uint16_t held = FB_DIGAMMA_L3, pressed = held;
+    digamma_l3_filter(&stick, &select, 1.0, direct, 1, &held, &pressed);
+    assert(!held && !pressed);
+    digamma_l3_filter(&stick, &select, 1.02, direct, 1, &held, &pressed);
+    assert(!held && pressed == action); /* quick tap */
+    held = pressed = FB_DIGAMMA_L3;
+    digamma_l3_filter(&stick, &select, 2.0, direct, 1, &held, &pressed);
+    assert(!held && !pressed);
+    held = FB_DIGAMMA_L3;
+    digamma_l3_filter(&stick, &select, 2.1, direct, 1, &held, &pressed);
+    assert(held == action && pressed == action);
+    held = pressed = 0;
+    digamma_l3_filter(&stick, &select, 2.2, direct, 1, &held, &pressed);
+    assert(!held && !pressed);
+
+    assert(!tick(&select, 3.0, DIGAMMA_SELECT, DIGAMMA_SELECT));
+    held = DIGAMMA_SELECT | FB_DIGAMMA_L3;
+    pressed = FB_DIGAMMA_L3;
+    digamma_l3_filter(&stick, &select, 3.01, direct, 1, &held, &pressed);
+    assert(!tick(&select, 3.01, held, pressed));
+    held = FB_DIGAMMA_L3;
+    digamma_l3_filter(&stick, &select, 3.12, direct, 1, &held, &pressed);
+    assert(held == FB_DIGAMMA_L3 && pressed == held);
+    assert(!tick(&select, 3.12, held, pressed)); /* no phantom Select */
+    held = pressed = 0;
+    digamma_l3_filter(&stick, &select, 3.2, direct, 1, &held, &pressed);
+    assert(!held && !pressed);
+}
+
 int main(void)
 {
+    for (unsigned mask = 0; mask < 65536; ++mask)
+        assert(digamma_from_phone_pad(mask) == digamma_from_phone_pad(mask ^ 0x0200u));
+    check_stick(0);
+    check_stick(1);
     assert(digamma_square_triangle(DIGAMMA_B) == DIGAMMA_A);
     assert(digamma_square_triangle(FB_DIGAMMA_TRIANGLE) == DIGAMMA_B);
     assert(digamma_square_triangle(DIGAMMA_A) == FB_DIGAMMA_TRIANGLE);

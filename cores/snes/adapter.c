@@ -8,6 +8,7 @@ enum { SNES_WIDTH = 512, SNES_ROWS = 480, SNES_PITCH = SNES_WIDTH * 4 };
 static Snes *console;
 static uint8_t pixels[SNES_PITCH * SNES_ROWS];
 static digamma_audio_sink audio_sink;
+static size_t snapshot_size;
 
 static void snes_set_audio(digamma_audio_sink sink) { audio_sink = sink; }
 
@@ -34,6 +35,7 @@ static void snes_close(void)
     if (console) {
         snes_free(console);
         console = NULL;
+        snapshot_size = 0;
     }
 }
 
@@ -100,6 +102,24 @@ static struct digamma_battery snes_battery(void)
     return (struct digamma_battery){console->cart->ram, console->cart->ramSize};
 }
 
+static size_t snes_state_size(void)
+{
+    /* LakeSnes computes the size by serializing the whole machine. The
+       length is fixed for each cartridge's hardware and RAM layout. */
+    if (console && !snapshot_size) snapshot_size = snes_saveState(console, NULL);
+    return snapshot_size;
+}
+
+static int snes_state_write(void *data, size_t size)
+{
+    return snes_saveState(console, data) == (int)size ? 0 : -1;
+}
+
+static int snes_state_read(const void *data, size_t size)
+{
+    return snes_loadState(console, (uint8_t *)data, (int)size) ? 0 : -1;
+}
+
 const struct digamma_core digamma_snes_core = {
     .load = snes_load,
     .frame = snes_frame,
@@ -108,4 +128,5 @@ const struct digamma_core digamma_snes_core = {
     .battery = snes_battery,
     .close = snes_close,
     .set_audio = snes_set_audio,
+    .state_size = snes_state_size, .state_write = snes_state_write, .state_read = snes_state_read,
 };

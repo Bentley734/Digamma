@@ -58,6 +58,11 @@ int digamma_encode_fit_video(struct digamma_video video, uint8_t out[DIGAMMA_FRA
     return capture(video, 1, out);
 }
 
+int digamma_encode_sp_video(struct digamma_video video, uint8_t out[DIGAMMA_FRAME_BYTES])
+{
+    return capture(video, PRESENT_SP_FIT, out);
+}
+
 static void take_frame(unsigned expected_scale, uint8_t first, uint8_t second, int fit)
 {
     const struct timespec delay = {0, 1000000};
@@ -107,6 +112,10 @@ int main(void)
     assert(!digamma_present_take(frame, &scale));
     release_encoder(4);
     take_frame(3, 50, 51, 0);
+    assert(!digamma_present_submit(video, DIGAMMA_GB, PRESENT_SP_FIT, 1));
+    wait_for_encoder(5);
+    release_encoder(5);
+    take_frame(1, 50, 51, PRESENT_SP_FIT);
 
     digamma_present_shutdown();
     assert(!digamma_present_take(frame, &scale));

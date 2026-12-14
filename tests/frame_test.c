@@ -156,16 +156,19 @@ static void check_pixel_grids(void)
 static void check_proportional_fit(void)
 {
     static const struct {
-        unsigned width, height, fit_width, fit_height;
+        unsigned width, height, fit_width, fit_height, sp_width, sp_height, sp_scale;
     } cases[] = {
-        {160, 144, 256, 230},  // GB and GBC
-        {240, 160, 256, 171},  // GBA
-        {256, 240, 256, 240},  // NES
-        {512, 448, 256, 224},  // SNES
-        {512, 478, 256, 239},  // SNES overscan
-        {320, 240, 256, 192},  // Genesis wide mode
-        {224, 240, 224, 240},  // Height-limited frame
-        {1, 480, 1, 240},      // Narrow source
+        {160, 144, 256, 230, 190, 171, 3},  // GB and GBC
+        {240, 160, 256, 171, 256, 171, 2},  // GBA
+        {256, 240, 256, 240, 182, 171, 1},  // NES
+        {512, 448, 256, 224, 195, 171, 1},  // SNES
+        {512, 478, 256, 239, 183, 171, 1},  // SNES overscan
+        {256, 224, 256, 224, 195, 171, 1},  // Genesis narrow mode
+        {320, 240, 256, 192, 228, 171, 3},  // Genesis wide mode
+        {224, 240, 224, 240, 160, 171, 1},  // Height-limited frame
+        {1, 480, 1, 240, 1, 171, 1},        // Narrow source
+        {512, 1, 256, 1, 256, 1, 2},        // Wide source
+        {256, 171, 256, 171, 256, 171, 2},  // SP raster, exact fit
     };
     static uint8_t source[(512 * 4 + 12) * 480];
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -186,9 +189,48 @@ static void check_proportional_fit(void)
         reference_grid(video, cases[i].fit_width, cases[i].fit_height, 0, expected);
         assert(!digamma_encode_fit_video(video, output));
         assert(!memcmp(expected, output, sizeof output));
+        /* The clamshell's centered 256 x 171 aperture must preserve the
+         * entire raster, including transparent texels around the LCD. */
+        reference_grid(video, cases[i].sp_width, cases[i].sp_height, 0, expected);
+        memset(output, 0xee, sizeof output);
+        assert(!digamma_encode_sp_video(video, output));
+        assert(!memcmp(expected, output, sizeof output));
+        assert(digamma_sp_scale(video) == cases[i].sp_scale);
     }
     assert(digamma_encode_fit_video((struct digamma_video){0}, output) == -1);
     assert(digamma_encode_fit_video((struct digamma_video){source, 160, 144, 639}, output) == -1);
+}
+
+static void check_sp_limits(void)
+{
+    /* Integer mode uses the largest whole multiple (up to 3x) within
+     * 660 x 440 pixels, after reducing rasters larger than the texture. */
+    static const struct { unsigned width, height, scale; } edges[] = {
+        {220, 146, 3}, {221, 146, 2}, {220, 147, 2}, {256, 220, 2}, {256, 221, 1},
+        {440, 292, 3}, {441, 292, 2}, {440, 293, 2}, {512, 440, 2}, {512, 441, 1},
+    };
+    for (size_t i = 0; i < sizeof edges / sizeof *edges; ++i) {
+        struct digamma_video v = {pixels, edges[i].width, edges[i].height, edges[i].width * 4};
+        assert(digamma_sp_scale(v) == edges[i].scale);
+    }
+    struct digamma_video widest = {pixels, 1024, 1, 4096};
+    struct digamma_video tallest = {pixels, 1, 1024, 4};
+    reference_grid(widest, 256, 1, 0, expected);
+    assert(!digamma_encode_sp_video(widest, output) && !memcmp(expected, output, sizeof output));
+    reference_grid(tallest, 1, 171, 0, expected);
+    assert(!digamma_encode_sp_video(tallest, output) && !memcmp(expected, output, sizeof output));
+    const struct digamma_video invalid[] = {
+        {NULL, 160, 144, 640}, {pixels, 0, 144, 640}, {pixels, 160, 0, 640},
+        {pixels, 160, 144, 639}, {pixels, 160, 144, 4097},
+        {pixels, 1025, 1, 4100}, {pixels, 1, 1025, 4},
+    };
+    memset(output, 0xee, sizeof output);
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        assert(digamma_encode_sp_video(invalid[i], output) == -1);
+        assert(digamma_sp_scale(invalid[i]) == 1);
+    }
+    assert(digamma_encode_sp_video((struct digamma_video){pixels, 160, 144, 640}, NULL) == -1);
+    for (size_t i = 0; i < sizeof output; ++i) assert(output[i] == 0xee);
 }
 
 static void encode_fit_frame(const uint8_t *rgba, uint8_t *out)
@@ -233,6 +275,8 @@ int main(void)
     compare(); /* Switching back must recover the exact image after cache replacement. */
     check_pixel_grids();
     check_proportional_fit();
+    check_sp_limits();
+    puts("SP 256 x 171 fit, integer scale limits and invalid frames verified");
     puts("Native grids, whole-pixel scaling, wide-mode reduction and transparent edges verified");
     puts("Proportional fit matches the reference across GB, GBA, NES, SNES and Genesis rasters");
     puts("Cached frames match the uncached BC7 reference byte for byte");

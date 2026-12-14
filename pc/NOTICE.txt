@@ -1,0 +1,38 @@
+Digamma for Windows
+
+Digamma and original theme artwork
+https://github.com/Bentley734/Digamma
+Based on 54df98b425aa8585c283c0bd4c79fb15aeb2fd7a
+GNU GPL v3. See LICENSE and the individual files for terms.
+The Windows and PS5 icons use the supplied Digamma palm artwork (icon.png).
+
+Pikachu, Bulbasaur, Charmander and Squirtle use supplied Delta artwork.
+Rayquaza SP uses the supplied green Game Boy Advance SP skin. The skins
+folder includes nine additional supplied designs. The Pokémon characters
+and the Pokémon, Game Boy, Nintendo, Analogue Pocket and Delta marks
+belong to their respective owners. Digamma PC is an independent project.
+
+The Windows adaptation adds a native player and audio output, an optional
+libretro frontend, a desktop window and a VODKA phone adapter. Source and
+build scripts are in the accompanying Digamma checkout under pc/ and
+build_pc.py. Original core revisions and notices are in vendor/ and cores/.
+
+Digamma.dll uses larp-phone-mod 1.0.1 by aaddrruuss, GNU GPL v3 only
+https://github.com/aaddrruuss/larp-phone-mod/tree/4406d43eea249800cb8f4a37fd61f701cab47ef3
+Phone renderer derived from ReVIctory by zeex64, SovietBearz0r and contributors
+https://github.com/ReTerryDavis/ReVIctory
+See pc/vodka/ for the source changes and reproducible build. The adapter
+displays a single Digamma tile with the app's own icon and framebuffer.
+The browser and TV players are excluded. The renderer's native command
+list cache handles reuse of released Direct3D command lists.
+
+Optional x64 libretro cores are separate downloads with individual terms.
+https://github.com/libretro/libretro-core-info
+https://github.com/LIJI32/SameBoy
+https://github.com/libretro/mgba
+https://github.com/libretro/Mesen
+https://github.com/libretro/bsnes
+https://github.com/libretro/Genesis-Plus-GX
+Genesis Plus GX has non-commercial terms. Review each project's license
+before redistributing a core. No game files or firmware are distributed
+with the Windows player.

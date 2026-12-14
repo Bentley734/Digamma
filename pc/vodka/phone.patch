@@ -1,0 +1,570 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,24 +1,3 @@
+-//! `larp_phone_web.dll`: a larp mod (put it in larp's `mods\` folder) that adds
+-//! YouTube and DuckDuckGo apps to the in-game phone, shown on the phone's 3D
+-//! screen, like ReVIctory's `VICTORY_PHONE_YOUTUBE`.
+-//!
+-//! Nothing of larp's source is changed. The mod only uses what any mod sees:
+-//!
+-//! - larp loads it from `mods\` before the title and the D3D12 device exist;
+-//! - the title image appears as `larp-image-<build hash>.dll` (a loader
+-//!   notification gives its base before it runs); the build 1.0.2.1 only;
+-//! - `larp.exe`'s imports of `D3D12CreateDevice` (to learn the device and
+-//!   patch the command lists' `Barrier` / `ResourceBarrier`) and of
+-//!   `GetAsyncKeyState` (to keep the keyboard from the title while a web app
+-//!   has it);
+-//! - the game window (subclassed for the keyboard and the mouse while a web
+-//!   app is open);
+-//! - larp's trainer page (`LARP_TRAINER=1`), for the pad's buttons and to hold
+-//!   the D-pad, A, B, LB and RB back from the title while a web app is open.
+-//!
+-//! Off unless `LARP_PHONE_WEB=1`; `LARP_PHONE_WEB_KEY=F1..F12` is the key
+-//! that opens and closes YouTube (F11 by default; F7 is larp's first person).
+-//! Diagnostics: `logs\larp-phone-web.log`.
+-
++//! VODKA mod for Digamma. Adapted from larp-phone-mod under GPL-3.0.
+ #![cfg(windows)]
+ // A build of one of the two mods leaves the other's parts unused.
+@@ -67,5 +46,5 @@
+     static KEY: OnceLock<i32> = OnceLock::new();
+     *KEY.get_or_init(|| {
+-        std::env::var("LARP_PHONE_WEB_KEY")
++        std::env::var("DIGAMMA_KEY")
+             .ok()
+             .and_then(|v| v.trim().to_ascii_uppercase().strip_prefix('F').and_then(|n| n.parse::<i32>().ok()))
+@@ -75,14 +54,5 @@
+ }
+ 
+-/// Off unless `LARP_PHONE_WEB=1` (the launcher's "Phone web apps" switch):
+-/// the DLL in `mods\` changes nothing by itself.
+-/// The phone mod starts with `LARP_PHONE_WEB=1` (the launcher sets it); the
+-/// TV mod unless `LARP_TV=0`.
+-fn enabled() -> bool {
+-    if !cfg!(feature = "phone") {
+-        return !std::env::var("LARP_TV").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"));
+-    }
+-    std::env::var("LARP_PHONE_WEB").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+-}
++static MODULE: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+ 
+ pub(crate) fn wide(s: &str) -> Vec<u16> {
+@@ -134,24 +104,12 @@
+     // its entry itself later).
+     unsafe { phone_yt::install(base, size) };
+-    if phone_screen::feature_enabled() {
+-        input::start();
+-    }
++
+ }
+ 
+ /// The mod's name (its log is `logs\<name>.log`).
+-pub(crate) const MOD_NAME: &str = if cfg!(feature = "phone") { "larp-phone-web" } else { "larp-tv" };
++pub(crate) const MOD_NAME: &str = "digamma";
+ 
+ fn start() {
+     phone_screen::diag_log(&format!("{MOD_NAME} loaded (home {})", home().display()));
+-    if !cfg!(feature = "phone") {
+-        // The TV mod: list creation (to fill the TV screen), the pad (volume)
+-        // and its own thread; nothing of the title is patched.
+-        unsafe {
+-            d3d::hook_device_creation();
+-            input::hook_pad();
+-        }
+-        phone_yt::start_tv();
+-        return;
+-    }
+     // SAFETY: ntdll is always loaded; the export's documented signature.
+     let register = unsafe {
+@@ -182,5 +140,6 @@
+ #[unsafe(no_mangle)]
+ pub extern "system" fn DllMain(_module: HINSTANCE, reason: u32, _reserved: *mut c_void) -> i32 {
+-    if reason == DLL_PROCESS_ATTACH && enabled() {
++    if reason == DLL_PROCESS_ATTACH {
++        MODULE.store(_module, Ordering::Release);
+         start();
+     }
+--- a/src/phone_yt/mod.rs
++++ b/src/phone_yt/mod.rs
+@@ -1,19 +1,7 @@
+-//! The in-game phone's web apps (ported from ReVIctory's `phone_yt`, GPL-3.0):
+-//! a YouTube and a DuckDuckGo tile on the phone's home screen, opening real
+-//! mobile pages hosted by Windows' Edge WebView2 runtime.
+-
++//! Digamma for the VODKA phone. Adapted from larp-phone-mod (GPL-3.0).
+ mod detour;
+ mod hooks;
+-mod icon;
+-mod tv;
+-mod webview;
++mod player;
+ 
+-/// Starts the in-game TV's channel thread (the TV mod).
+-pub fn start_tv() {
+-    tv::start();
+-}
+-
+-/// Patches the title's phone functions and starts the (lazy) WebView2 thread.
+-///
+ /// # Safety
+ /// `base` must be the mapped title image of the supported build, before it runs.
+@@ -29,8 +17,6 @@
+         Ok(()) => {
+             phone_screen::set_feature_enabled(true);
+-            webview::start_background_thread();
+-            #[cfg(feature = "tv")]
+-            tv::start();
+-            phone_screen::diag_log("phone hooks installed, WebView2 thread started");
++            player::start_background_thread();
++            phone_screen::diag_log("Digamma phone renderer ready");
+         }
+         Err(e) => phone_screen::diag_log(&format!("hooks::install FAILED: {e:#}")),
+--- a/src/input.rs
++++ b/src/input.rs
+@@ -307,5 +307,5 @@
+         let mut class = [0u16; 64];
+         let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) as usize;
+-        if String::from_utf16_lossy(&class[..n]).starts_with("VictoryPhone") {
++        if !String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("larp") {
+             return 1;
+         }
+@@ -321,5 +321,5 @@
+ }
+ 
+-fn subclass() {
++pub fn subclass() {
+     let current = WINDOW.load(Ordering::Acquire) as HWND;
+     // SAFETY: a plain query.
+--- a/src/phone_screen.rs
++++ b/src/phone_screen.rs
+@@ -34,5 +34,5 @@
+ pub enum PhoneApp {
+     None = 0,
+-    YouTube = 1,
++    Digamma = 1,
+     DuckDuckGo = 2,
+ }
+@@ -41,5 +41,5 @@
+     fn from_u8(v: u8) -> Self {
+         match v {
+-            1 => Self::YouTube,
++            1 => Self::Digamma,
+             2 => Self::DuckDuckGo,
+             _ => Self::None,
+@@ -147,5 +147,5 @@
+ /// driving the brief animated splash + loading spinner (~850ms) on app launch.
+ static APP_OPENED_MS: AtomicU64 = AtomicU64::new(0);
+-const SPLASH_MIN_MS: u64 = 850;
++const SPLASH_MIN_MS: u64 = 0;
+ 
+ /// Persistent diagnostic log file (`%TEMP%\victory-phone-yt.log`) so runtime
+@@ -158,5 +158,5 @@
+ 
+ pub fn diag_log_path() -> PathBuf {
+-    crate::home().join("logs").join(format!("{}.log", crate::MOD_NAME))
++    crate::home().join(format!("{}.log", crate::MOD_NAME))
+ }
+ 
+@@ -280,5 +280,5 @@
+ 
+ pub fn set_youtube_open(open: bool) {
+-    open_app(if open { PhoneApp::YouTube } else { PhoneApp::None });
++    open_app(if open { PhoneApp::Digamma } else { PhoneApp::None });
+ }
+ 
+@@ -352,5 +352,5 @@
+     guard.generation = generation;
+     if generation == 1 || generation == 30 {
+-        diag_log(&format!("WebView2 submitted frame #{generation} ({width}x{height})"));
++        diag_log(&format!("Digamma submitted frame #{generation} ({width}x{height})"));
+     }
+ }
+@@ -768,4 +768,8 @@
+ ) -> [u8; 4] {
+     if !show_splash && src.width > 0 && src.height > 0 && !src.bgra.is_empty() {
++        if (src.width, src.height) == (dst_w, dst_h) {
++            let off = ((dy * dst_w + dx) * 4) as usize;
++            return [src.bgra[off], src.bgra[off + 1], src.bgra[off + 2], 255];
++        }
+         let sx = ((dx as u64 * src.width as u64) / dst_w as u64).min(src.width as u64 - 1) as usize;
+         let sy = ((dy as u64 * src.height as u64) / dst_h as u64).min(src.height as u64 - 1) as usize;
+@@ -773,5 +777,6 @@
+         return [src.bgra[off], src.bgra[off + 1], src.bgra[off + 2], 255];
+     }
+-    sample_splash_bgra(app, spin_rad, dx, dy, dst_w, dst_h)
++    let _ = (app, spin_rad);
++    [22, 17, 15, 255]
+ }
+ 
+@@ -791,5 +796,5 @@
+     let cx = (cursor.0 * w as f32) as i32;
+     let cy = (cursor.1 * h as f32) as i32;
+-    let show_cursor = cursor.2 && !show_splash;
++    let show_cursor = false;
+     let scale = ((w.min(h) as f32) / 300.0).round().max(2.0) as i32;
+     let pointer = CURSOR_POINTER.load(Ordering::Relaxed);
+@@ -876,5 +881,5 @@
+ 
+     let mut blitter = BLITTER.lock().unwrap_or_else(|e| e.into_inner());
+-    let cursor = cursor_norm();
++    let cursor = (0.0_f32, 0.0_f32, false);
+     let now_ms = start_time().elapsed().as_millis() as u64;
+     let elapsed_ms = now_ms.saturating_sub(APP_OPENED_MS.load(Ordering::Acquire));
+--- a/src/phone_yt/hooks.rs
++++ b/src/phone_yt/hooks.rs
+@@ -23,5 +23,5 @@
+ };
+ 
+-use super::{detour, icon};
++use super::detour;
+ 
+ /// Verified build SHA-256 of `game_scarlett_master.exe` (Series 1.0.2.1).
+@@ -154,12 +154,18 @@
+ const HASH_TEMP_EXIT_CASE: u32 = joaat_case(b"TEMP_EXIT_SCREEN");
++// B also posts TEMP_EXIT_SCREEN. The player owns Back at every menu level.
++pub(super) fn handle_app_event(hash: u32) {
++    if is_hash(hash, HASH_EXIT_LOWER, HASH_EXIT_CASE) && !super::player::pad_locked() {
++        phone_screen::set_youtube_open(false);
++    }
++}
+ 
+ // Custom app IDs, GXT2 label hashes, and custom tiled texture IDs for our phone web apps.
+-const APP_YOUTUBE_ID: u32 = joaat_lower(b"APP_YOUTUBE");
+-const YT_LABEL_HASH: u32 = joaat_lower(b"CT_YOUTUBE");
+-const YT_TILED_TEX_ID: u64 = 0x5954_4943_4f4e_0001; // "YTICON\0\1"
++const APP_YOUTUBE_ID: u32 = joaat_lower(b"APP_DIGAMMA");
++const YT_LABEL_HASH: u32 = joaat_lower(b"CT_DIGAMMA");
++const YT_TILED_TEX_ID: u64 = 0x4447_414d_4d41_0001;
+ const APP_DDG_ID: u32 = joaat_lower(b"APP_DUCKDUCKGO");
+ const DDG_LABEL_HASH: u32 = joaat_lower(b"CT_DUCKDUCKGO");
+ const DDG_TILED_TEX_ID: u64 = 0x4444_4749_434f_0001; // "DDGICO\0\1"
+-const YT_TILE_NODE_NAME: u32 = joaat_lower(b"app_tile_youtube");
++const YT_TILE_NODE_NAME: u32 = joaat_lower(b"app_tile_digamma");
+ // Reuse a clean built-in media/social icon sprite from the phone's tiled texture DB.
+ const ICON_SOCIAL_LOWER: u32 = joaat_lower(b"APP_ICON_SOCIAL");
+@@ -705,5 +711,5 @@
+         return;
+     }
+-    static LABEL: &[u8] = b"YouTube\0";
++    static LABEL: &[u8] = b"Digamma\0";
+     // Flags verified from FUN_1427d5740 / FUN_1427d5560: type=0xb, flags=0xff01_0000_0002.
+     let flags: u64 = 0x0000_ff01_0000_0002;
+@@ -934,23 +940,11 @@
+             phone_screen::set_phone_open(true);
+ 
+-            // While YouTube is open on the 3D phone screen, swallow CELLPHONE UI
+-            // events so the hidden home screen doesn't navigate behind YouTube.
+             if phone_screen::is_youtube_open() {
+-                if is_hash(ev.hash_param, HASH_EXIT_LOWER, HASH_EXIT_CASE)
+-                    || is_hash(ev.hash_param, HASH_TEMP_EXIT_LOWER, HASH_TEMP_EXIT_CASE)
+-                {
+-                    phone_screen::set_youtube_open(false);
+-                }
++                handle_app_event(ev.hash_param);
+                 return 1;
+             }
+ 
+-        // Track focus on our injected YouTube and DuckDuckGo app tiles.
+-        if ev.hash_param == APP_YOUTUBE_ID || ev.hash_param == APP_DDG_ID {
+-            let which = if ev.hash_param == APP_YOUTUBE_ID {
+-                PhoneApp::YouTube
+-            } else {
+-                PhoneApp::DuckDuckGo
+-            };
+-            FOCUSED_CUSTOM_APP.store(which as u8, Ordering::Release);
++        if ev.hash_param == APP_YOUTUBE_ID {
++            FOCUSED_CUSTOM_APP.store(PhoneApp::Digamma as u8, Ordering::Release);
+             write_focused_label_youtube(fns);
+             // Forward an alternating non-adjacent stock app focus event
+@@ -972,11 +966,6 @@
+             match FOCUSED_CUSTOM_APP.load(Ordering::Acquire) {
+                 1 => {
+-                    phone_screen::diag_log("LAUNCHING YouTube from phone home screen tile!");
+-                    phone_screen::open_app(PhoneApp::YouTube);
+-                    return 1;
+-                }
+-                2 => {
+-                    phone_screen::diag_log("LAUNCHING DuckDuckGo from phone home screen tile!");
+-                    phone_screen::open_app(PhoneApp::DuckDuckGo);
++                    phone_screen::diag_log("Launching Digamma from the phone home screen");
++                    phone_screen::open_app(PhoneApp::Digamma);
+                     return 1;
+                 }
+@@ -1148,7 +1137,4 @@
+                     std::ptr::copy_nonoverlapping(elem.cast::<u8>(), dst, 96);
+                     *(dst.add(off).cast::<u32>()) = APP_YOUTUBE_ID;
+-                    let dst_ddg = (&raw mut FAKE_DDG_WRAPPER.0).cast::<u8>();
+-                    std::ptr::copy_nonoverlapping(elem.cast::<u8>(), dst_ddg, 96);
+-                    *(dst_ddg.add(off).cast::<u32>()) = APP_DDG_ID;
+                 }
+                 FAKE_YT_WRAPPER_MT.store(wrapper_qwords[0], Ordering::Release);
+@@ -1198,17 +1184,4 @@
+                         *(dst_wrap.add(child_ptr_off).cast::<usize>()) = dst_data as usize;
+ 
+-                        // Clone the second custom tile for DuckDuckGo (#12).
+-                        let dst_ddg_data = (&raw mut FAKE_DDG_DATA.0).cast::<u8>();
+-                        std::ptr::copy_nonoverlapping(child as *const u8, dst_ddg_data, 96);
+-                        *(dst_ddg_data.add(app_id_off).cast::<u32>()) = APP_DDG_ID;
+-                        if app_id_off == 0x08 {
+-                            *(dst_ddg_data.add(0x0c).cast::<u32>()) = DDG_LABEL_HASH;
+-                            *(dst_ddg_data.add(0x10).cast::<u64>()) = DDG_TILED_TEX_ID;
+-                            *dst_ddg_data.add(0x18) = 0;
+-                            *dst_ddg_data.add(0x19) = 1;
+-                        }
+-                        let dst_ddg_wrap = (&raw mut FAKE_DDG_WRAPPER.0).cast::<u8>();
+-                        std::ptr::copy_nonoverlapping(elem.cast::<u8>(), dst_ddg_wrap, 96);
+-                        *(dst_ddg_wrap.add(child_ptr_off).cast::<usize>()) = dst_ddg_data as usize;
+                     }
+                     FAKE_YT_WRAPPER_MT.store(wrapper_qwords[0], Ordering::Release);
+@@ -1349,8 +1322,8 @@
+                     phone_screen::diag_log(&format!(
+                         "GetCount(UiHomeScreenApp._homeScreenDynamicAppList): coll={coll:p} real={real_count} -> returning {}",
+-                        real_count + 2
++                        real_count + 1
+                     ));
+                 }
+-                return real_count + 2;
++                return real_count + 1;
+             }
+         }
+@@ -1376,13 +1349,10 @@
+     if phone_coll != 0 && list_obj as usize == phone_coll && !cb.is_null() {
+         let real_count = PHONE_APPLIST_REAL_COUNT.load(Ordering::Acquire);
+-        if (idx == real_count || idx == real_count + 1)
++        if idx == real_count
+             && FAKE_YT_TILE_READY.load(Ordering::Acquire)
+         {
+             let mt = FAKE_YT_WRAPPER_MT.load(Ordering::Acquire) as *mut c_void;
+-            let (name, fake_ptr) = if idx == real_count {
+-                ("YouTube", unsafe { (&raw mut FAKE_YT_WRAPPER.0).cast::<c_void>() })
+-            } else {
+-                ("DuckDuckGo", unsafe { (&raw mut FAKE_DDG_WRAPPER.0).cast::<c_void>() })
+-            };
++            let name = "Digamma";
++            let fake_ptr = unsafe { (&raw mut FAKE_YT_WRAPPER.0).cast::<c_void>() };
+             let orig_cb = unsafe { *cb };
+             unsafe { call_get_item_cb(&orig_cb, mt, fake_ptr) };
+@@ -1453,25 +1423,7 @@
+         let inject_idx = state.item_count;
+         let yt_ptr = unsafe { (&raw mut FAKE_YT_WRAPPER.0).cast::<c_void>() };
+-        let r1 = unsafe {
++        let _ = unsafe {
+             call_managed_cb(&state.orig_cb, state.last_elem_type, inject_idx, yt_ptr)
+         };
+-        if r1 != 1 {
+-            let ddg_ptr = unsafe { (&raw mut FAKE_DDG_WRAPPER.0).cast::<c_void>() };
+-            let _ = unsafe {
+-                call_managed_cb(
+-                    &state.orig_cb,
+-                    state.last_elem_type,
+-                    inject_idx + 1,
+-                    ddg_ptr,
+-                )
+-            };
+-        }
+-        let n = ENUM_INJECT_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+-        if n <= 8 {
+-            phone_screen::diag_log(&format!(
+-                "EnumManagedColl -> bound YouTube ({inject_idx}) & DuckDuckGo ({}) properties #{n}!",
+-                inject_idx + 1
+-            ));
+-        }
+     }
+ 
+@@ -1553,8 +1505,5 @@
+                 ));
+             }
+-            return c"YouTube".as_ptr();
+-        }
+-        if label_hash == DDG_LABEL_HASH || (focused == 2 && is_alt) {
+-            return c"DuckDuckGo".as_ptr();
++            return c"Digamma".as_ptr();
+         }
+     }
+@@ -1574,5 +1523,5 @@
+     let focused = FOCUSED_CUSTOM_APP.load(Ordering::Acquire);
+     if focused != 0 && !src_prop.is_null() {
+-        let override_hash = if focused == 1 { YT_LABEL_HASH } else { DDG_LABEL_HASH };
++        let override_hash = YT_LABEL_HASH;
+         let vtbl = unsafe { *(src_prop.cast::<*const usize>()) };
+         if !vtbl.is_null() {
+@@ -1653,5 +1602,5 @@
+ #[inline]
+ fn is_custom_icon_id(tiled_id: u64) -> bool {
+-    tiled_id == YT_TILED_TEX_ID || tiled_id == DDG_TILED_TEX_ID
++    tiled_id == YT_TILED_TEX_ID
+ }
+ 
+@@ -1779,10 +1728,6 @@
+ /// Lazily creates a 256x256 `DXGI_FORMAT_R8G8B8A8_UNORM` `grcTexture` holding
+ /// one of our procedural phone app icons (YouTube or DuckDuckGo).
+-fn get_or_create_custom_icon_texture(fns: &TitleFns, tiled_id: u64) -> *mut c_void {
+-    let slot = if tiled_id == DDG_TILED_TEX_ID {
+-        &DDG_ICON_GRC_TEX
+-    } else {
+-        &YT_ICON_GRC_TEX
+-    };
++fn get_or_create_custom_icon_texture(fns: &TitleFns, _tiled_id: u64) -> *mut c_void {
++    let slot = &YT_ICON_GRC_TEX;
+     let existing = slot.load(Ordering::Acquire);
+     if existing != 0 {
+@@ -1795,10 +1740,6 @@
+     }
+ 
+-    let (label, pixels): (&str, &'static [u8]) = if tiled_id == DDG_TILED_TEX_ID {
+-        ("DDG", Box::leak(icon::generate_duckduckgo_icon_rgba8()))
+-    } else {
+-        ("YT", Box::leak(icon::generate_youtube_icon_rgba8()))
+-    };
+-    let tex = create_rgba_texture(fns, pixels, icon::ICON_SIZE, &format!("{label} custom"));
++    let pixels: &'static [u8; 256*256*4] = include_bytes!("icon.rgba");
++    let tex = create_rgba_texture(fns, pixels, 256, "Digamma");
+     if !tex.is_null() {
+         slot.store(tex as usize, Ordering::Release);
+--- a/src/d3d.rs
++++ b/src/d3d.rs
+@@ -242,14 +242,14 @@
+     // SAFETY: a COM object's first word is its method table.
+     let table = unsafe { *(list.as_raw() as *const usize) };
+-    if find(table).is_some_and(|h| h.table.load(Ordering::Acquire) == table) {
+-        return;
+-    }
+     let _one = PATCHING.lock().unwrap_or_else(|e| e.into_inner());
+     let Some(slot) = find(table) else { return };
+-    if slot.table.load(Ordering::Acquire) == table {
++    // The Agility SDK can reuse a released list's address with fresh entries.
++    // Reuse the same cache slot only for a new instance of the same driver table.
++    let recycled = slot.table.load(Ordering::Acquire) == table;
++    let n = TABLE_COUNT.load(Ordering::Acquire);
++    if !recycled && n >= MAX_TABLES / 2 {
+         return;
+     }
+-    let n = TABLE_COUNT.load(Ordering::Acquire);
+-    if n >= MAX_TABLES / 2 {
++    if recycled && list.vtable().ResourceBarrier as usize != slot.resource_barrier.load(Ordering::Acquire) {
+         return;
+     }
+@@ -257,4 +257,9 @@
+     // entries past the first interface are not in this table.
+     let has_barrier = list.cast::<ID3D12GraphicsCommandList7>().is_ok_and(|l| l.as_raw() == list.as_raw());
++    if recycled && has_barrier {
++        // SAFETY: the supported list7 interface is the same object.
++        let current = unsafe { &*(table as *const ID3D12GraphicsCommandList7_Vtbl) };
++        if current.Barrier as usize != slot.barrier.load(Ordering::Acquire) { return; }
++    }
+     let size = if has_barrier {
+         size_of::<ID3D12GraphicsCommandList7_Vtbl>()
+@@ -276,5 +281,5 @@
+         }
+         slot.table.store(table, Ordering::Release);
+-        TABLE_COUNT.store(n + 1, Ordering::Release);
++        if !recycled { TABLE_COUNT.store(n + 1, Ordering::Release); }
+         l0.ResourceBarrier = resource_barrier;
+         if has_barrier {
+@@ -284,5 +289,5 @@
+         VirtualProtect(table as *const c_void, size, old, &mut old);
+     }
+-    if n < 4 || n.is_power_of_two() {
++    if !recycled && (n < 4 || n.is_power_of_two()) {
+         diag_log(&format!("list table #{n} {table:#x} hooked from {how} (enhanced barriers: {has_barrier})"));
+     }
+@@ -606,5 +611,10 @@
+             REAL_CREATE.store(real as usize, Ordering::Release);
+             let factory: IDXGIFactory4 = CreateDXGIFactory1().unwrap();
+-            let warp: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
++            let hardware = std::env::var_os("DIGAMMA_TEST_GPU").is_some();
++            let warp: IDXGIAdapter = if hardware {
++                factory.EnumAdapters(0).unwrap()
++            } else {
++                factory.EnumWarpAdapter().unwrap()
++            };
+             let mut out = std::ptr::null_mut();
+             assert!(create_device(warp.as_raw(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, &mut out).is_ok());
+@@ -612,15 +622,17 @@
+             assert!(TABLE_COUNT.load(Ordering::Acquire) > 0, "lists not hooked");
+             let enhanced = TABLES.iter().any(|h| h.barrier.load(Ordering::Acquire) != 0);
+-            println!("WARP: enhanced barriers {enhanced}");
++            let mut caps = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
++            let supported = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,
++                (&raw mut caps).cast(), size_of_val(&caps) as u32).is_ok() && caps.EnhancedBarriersSupported.as_bool();
++            println!("hardware={hardware}, enhanced barriers supported={supported}, available={enhanced}");
++            assert!(!supported || enhanced, "enhanced device missing the barrier path");
++            let enhanced = supported && enhanced;
+ 
+             let queue: ID3D12CommandQueue = device
+                 .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+                 .unwrap();
+-            phone_screen::open_app(phone_screen::PhoneApp::YouTube);
+-            // A red web frame (BGRA), sent once the app is open.
+-            phone_screen::submit_frame(2, 2, &[0x10, 0x20, 0xF0, 0xFF].repeat(4));
+-            // Past the opening splash, so the frame itself is drawn.
+-            std::thread::sleep(std::time::Duration::from_millis(900));
+-
+-            for use_enhanced in [false, true] {
++            phone_screen::open_app(phone_screen::PhoneApp::Digamma);
++            let skins = std::env::var("DIGAMMA_TEST_SKINS").expect("set test skins");
++            let cases = skins.split(',').flat_map(|name| [(name, false), (name, true)]);
++            for (name, use_enhanced) in cases {
+                 if use_enhanced && !enhanced {
+@@ -628,4 +640,15 @@
+                 }
+                 let (w, h) = (864u32, 1536u32);
++                let path = format!("../assets/{name}.bgra");
++                let art = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
++                // Match the player's opaque black viewport and bottom-aligned panel.
++                // The SP artwork already spans the entire phone.
++                let start = if name == "rayquaza-sp" { 0 } else { (778 * w * 4) as usize };
++                let mut skin = vec![0u8; (w * h * 4) as usize];
++                assert_eq!(art.len(), skin.len() - start, "wrong dimensions for {name}");
++                for pixel in skin[..start].chunks_exact_mut(4) { pixel[3] = 255; }
++                skin[start..].copy_from_slice(&art);
++                println!("Uploading {name}, enhanced={use_enhanced}");
++                phone_screen::submit_frame(w, h, &skin);
+                 let desc = D3D12_RESOURCE_DESC {
+                     Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+@@ -742,12 +765,19 @@
+                 let centre = at(w / 2, h / 3);
+                 println!("enhanced={use_enhanced}: pixel {:?}, corner {:?}", centre, at(2, 2));
+-                // RGBA target: the frame's red, not the splash.
+-                assert!(centre[0] > 200 && centre[1] < 60 && centre[2] < 60, "the phone screen does not show the frame");
++                // Every texel of the original skin must survive the phone upload.
++                for y in 0..h {
++                    for x in 0..w {
++                        let off = ((y * w + x) * 4) as usize;
++                        assert_eq!(at(x, y), &[skin[off+2], skin[off+1], skin[off], 255],
++                                   "{name} at ({x},{y}), enhanced={use_enhanced}");
++                    }
++                }
+                 readback.Unmap(0, None);
+             }
+         }
+     }
+ 
+     #[test]
++    #[ignore = "TV is not part of Digamma"]
+     fn barrier_out_of_render_target_fills_the_tv_screen() {
+         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+@@ -757,5 +787,10 @@
+             REAL_CREATE.store(real as usize, Ordering::Release);
+             let factory: IDXGIFactory4 = CreateDXGIFactory1().unwrap();
+-            let warp: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
++            let hardware = std::env::var_os("DIGAMMA_TEST_GPU").is_some();
++            let warp: IDXGIAdapter = if hardware {
++                factory.EnumAdapters(0).unwrap()
++            } else {
++                factory.EnumWarpAdapter().unwrap()
++            };
+             let mut out = std::ptr::null_mut();
+             assert!(create_device(warp.as_raw(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, &mut out).is_ok());
+@@ -763,5 +798,10 @@
+             assert!(TABLE_COUNT.load(Ordering::Acquire) > 0, "lists not hooked");
+             let enhanced = TABLES.iter().any(|h| h.barrier.load(Ordering::Acquire) != 0);
+-            println!("WARP: enhanced barriers {enhanced}");
++            let mut caps = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
++            let supported = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,
++                (&raw mut caps).cast(), size_of_val(&caps) as u32).is_ok() && caps.EnhancedBarriersSupported.as_bool();
++            println!("hardware={hardware}, enhanced barriers supported={supported}, available={enhanced}");
++            assert!(!supported || enhanced, "enhanced device missing the barrier path");
++            let enhanced = supported && enhanced;
+ 
+             let queue: ID3D12CommandQueue = device

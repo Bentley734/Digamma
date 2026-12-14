@@ -93,6 +93,21 @@ static uint32_t swz(uint32_t x, uint32_t y) {
            ((y >> 4 & 1) << 10) | ((y >> 5 & 1) << 11);
 }
 
+void digamma_encode_tile(const uint8_t *rgba, uint8_t *out)
+{
+    /* Same 16 x 16-block swizzle as the live picture, two tiles per row.
+     * Bypass the live encoder's cache, which belongs to the render thread. */
+    for (unsigned y = 0; y < 32; ++y) {
+        for (unsigned x = 0; x < 32; ++x) {
+            uint8_t block[16][4];
+            for (unsigned row = 0; row < 4; ++row)
+                memcpy(&block[row * 4], rgba + ((y * 4 + row) * 128 + x * 4) * 4, 16);
+            unsigned tile = (y / 16) * 2 + x / 16;
+            bc7_block(block, out + (tile * 256 + swz(x % 16, y % 16)) * 16);
+        }
+    }
+}
+
 enum { BLOCK_CACHE_SIZE = 4096 };
 static struct cached_block {
     uint8_t rgba[16][4];
@@ -153,16 +168,16 @@ unsigned digamma_video_scale(struct digamma_video video, enum digamma_system sys
     return 3;
 }
 
-static struct frame_grid proportional_frame_grid(struct digamma_video video)
+static struct frame_grid proportional_frame_grid(struct digamma_video video, unsigned height)
 {
-    enum { FIT_WIDTH = DIGAMMA_FRAME_SIDE, FIT_HEIGHT = 240 };
+    enum { FIT_WIDTH = DIGAMMA_FRAME_SIDE };
     // Match the limiting axis. Round only the other dimension to a texel.
-    struct frame_grid grid = {FIT_WIDTH, FIT_HEIGHT, 0};
-    if (video.width * FIT_HEIGHT >= video.height * FIT_WIDTH) {
+    struct frame_grid grid = {FIT_WIDTH, height, 0};
+    if (video.width * height >= video.height * FIT_WIDTH) {
         grid.height = (video.height * FIT_WIDTH + video.width / 2) / video.width;
         if (!grid.height) grid.height = 1;
     } else {
-        grid.width = (video.width * FIT_HEIGHT + video.height / 2) / video.height;
+        grid.width = (video.width * height + video.height / 2) / video.height;
         if (!grid.width) grid.width = 1;
     }
     return grid;
@@ -244,7 +259,24 @@ int digamma_encode_video(struct digamma_video video, enum digamma_system system,
 int digamma_encode_fit_video(struct digamma_video video, uint8_t out[DIGAMMA_FRAME_BYTES])
 {
     if (!out || !valid_video(video)) return -1;
-    encode_video_grid(video, proportional_frame_grid(video), out);
+    encode_video_grid(video, proportional_frame_grid(video, 240), out);
+    return 0;
+}
+
+unsigned digamma_sp_scale(struct digamma_video video)
+{
+    if (!valid_video(video)) return 1;
+    struct frame_grid grid = integer_frame_grid(video);
+    for (unsigned scale = 3; scale > 1; --scale)
+        if (grid.width*scale <= 660 && grid.height*scale <= 440) return scale;
+    return 1;
+}
+
+int digamma_encode_sp_video(struct digamma_video video, uint8_t out[DIGAMMA_FRAME_BYTES])
+{
+    if (!out || !valid_video(video)) return -1;
+    /* 171 rows on a 656-wide texture occupy 438px of the 440px LCD. */
+    encode_video_grid(video, proportional_frame_grid(video, 171), out);
     return 0;
 }
 

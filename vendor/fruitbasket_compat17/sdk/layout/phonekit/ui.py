@@ -1,0 +1,287 @@
+"""Building blocks for app screens: elements (text, image, rect, panel, stack, meter, button) and data bindings.
+
+Sizes are fwui layout units (the phone screen is about 864 x 1536). Colors and styles are the game's names
+(COLOR_*, WIDGET_*); TiledTextureId names are the game's textures (see docs/apps.md for ones that work).
+
+Live values: bind an element property to one of the app's values with INT(i) / TEXT(i) (paths into the app's models;
+the app's C code sets them with phone_int / phone_text)."""
+import copy, struct
+from .rbftree import S, STR, AD, AB, AI
+from .game import find, kid, kids, text, set_text, named, set_bool as _set_bool
+
+# ---- live values (paths are resolved against the current app: App() sets MODELS) ----
+MODELS = ['PhoneApp', 'PhoneAppUI']   # the host's model names (framework.MODELS), right from import: a path made before
+                                      # App() (e.g. STATE = INT(2) at the top of a layout) must not name a placeholder
+_FIELDS = [(0, '_widgetHeaderText'), (0, '_widgetSubheaderText'), (1, '_widgetHeaderText')]
+_TFIELDS = [(0, '_widgetHeaderRawText'), (0, '_widgetSubheaderRawText'), (1, '_widgetHeaderRawText')]
+def INT(i): m, f = _FIELDS[i]; return '%s.%s' % (MODELS[m], f)
+def TEXT(i):                    # app texts 0..2 in the app's models; 3 in the card UI model's spare subheader (host slot 7)
+    if i == 3: return 'PhoneCardUI._widgetSubheaderRawText'   # (framework.CARD_MODELS[1])
+    if i in (4, 5): return 'PhoneNav._widget%sRawText' % ('Header' if i == 4 else 'Subheader')   # (host slots 8, 9)
+    m, f = _TFIELDS[i]; return '%s.%s' % (MODELS[m], f)
+def NAME(): return '%s._widgetSubheaderRawText' % MODELS[1]   # the focused app's name (runtime)
+def PAGE(): return 'PhoneNav._widgetHeaderText'    # the active app's page index (single-screen apps: the host sets it)
+def NAV2(): return 'PhoneNav._widgetSubheaderText'   # a spare int of the active app (phone_int(PHONE_NAV2, v)): multi-page apps only
+def FPAGE(): return 'PhoneNav._widgetSubheaderText'  # single-screen apps: the page again, written by the host once it's shown (focus)
+def FOCUS(): return '%s._widgetSubheaderText' % MODELS[1]   # 1 while the app's grid entry has focus (runtime)
+
+# ---- events: every button's event is collected (App writes them to app_gen.h as EV_<NAME>) ----
+EVENTS = []
+def event(name):
+    assert name.replace('_', '').isalnum() and name.upper() == name, 'event names are UPPER_SNAKE: %r' % name
+    if name not in EVENTS: EVENTS.append(name)
+    return name
+LINKS = []
+def link(url):
+    """An event that opens url in the PS5's web browser (e.g. selectable(link('https://x.com/me'))): the SDK's
+    client opens it, then hands the event to app_event() as EV_LINK<n> like any other."""
+    if url not in LINKS: LINKS.append(url)
+    return event('LINK%d' % LINKS.index(url))
+
+# ---- layout ----
+def V(name, s): return S(name, STR(s))
+def LP(w=None, h=None, ha='HALIGN_STRETCH', va='VALIGN_TOP', m=None):
+    """LayoutParams: fixed width/height (None = sized by content), alignment, margins m = (left, top, right, bottom)."""
+    a = []
+    if m: a += [AD(k, float(v)) for k, v in zip(('leftMargin', 'topMargin', 'rightMargin', 'bottomMargin'), m) if v]
+    if w is not None: a.append(AD('width', float(w)))
+    if h is not None: a.append(AD('height', float(h)))
+    return S('LayoutParams', *a, V('widthContentMode', 'CONTENT_MODE_RAW' if w is not None else 'CONTENT_MODE_AUTO'),
+             V('heightContentMode', 'CONTENT_MODE_RAW' if h is not None else 'CONTENT_MODE_AUTO'),
+             V('horizontalAlignment', ha), V('verticalAlignment', va))
+def CENTER(w=None, h=None, m=None): return LP(w, h, ha='HALIGN_CENTER', va='VALIGN_CENTER', m=m)
+def FILL(m=None): return LP(va='VALIGN_STRETCH', m=m)
+def ITEM(typ, *kids_): return S('Item', ['A', 'type', 0x60, struct.pack('<H', len(typ)) + typ.encode()], *kids_)
+def CHILDREN(*items): return S('Children', *items)
+def _typed(name, typ, *k): return ['S', name, b'\0\0\0\0\x01\0', [['A', 'type', 0x60, struct.pack('<H', len(typ)) + typ.encode()]] + list(k)]
+def _behaviors(b): return [S('BehaviorSet', S('Behaviors', *b))] if b else []
+
+# ---- elements ----
+def rect(name, color=None, radius=None, lp=None, style=None, binding=None, alpha=None):
+    """Filled rectangle (rounded with radius); alpha 0..100 (default opaque)."""
+    k = [lp or FILL()] + ([binding] if binding else []) + ([V('Style', style)] if style else []) + [V('Name', name)]
+    if color: k.append(V('Color', color))
+    if alpha is not None: k.append(['A', 'Alpha', 0x10, struct.pack('<q', alpha)])
+    if radius: k.append(S('RadiusProperties', AD('RadiusX', float(radius)), AD('RadiusY', float(radius))))
+    return ITEM('UIRectangle', *k)
+def label(name, raw=' ', style='WIDGET_SUBHEADER_TEXT', lp=None, color=None, size=None, binding=None, behaviors=None, halign=None,
+          wrap=False, ellipsis=False, fit=False, rich=False):
+    """Text. raw = the literal text (also what shows until a binding delivers a value); size = point size.
+    wrap: word-wrap at the label's width (ParagraphStyle MULTILINE; give the label room for the lines);
+    ellipsis: a line too long for the width ends in "..." instead of being clipped (TruncationType ELLIPSIS);
+    fit: the text shrinks until it fits the label (AutoSize SHRINK_TO_FIT_TEXTFIELD); rich: the text's codes apply
+    (IsRichText): ~COLOR_<name>~ colors what follows, ~s~ back to the label's color, ~INPUT_<name>~ a button glyph. Labels with "~n~" line breaks
+    and none of these keep the game's default (SINGLELINE, clipped)."""
+    if (wrap or ellipsis or fit) and lp is not None and halign is None:
+        # these act at the label's width: a left / right / centred label is only as wide as its text (never too long,
+        # just clipped by its parent), so stretch it and align the text inside instead
+        ha = next((c for c in lp[3] if c[1] == 'horizontalAlignment'), None)
+        if ha is not None and text(ha) in ('HALIGN_LEFT', 'HALIGN_RIGHT', 'HALIGN_CENTER') and not any(c[1] == 'width' for c in lp[3]):
+            halign = text(ha)[7:]; set_text(ha, 'HALIGN_STRETCH')
+    k = [lp or LP()] + _behaviors(behaviors) + ([binding] if binding else []) + [S('RawText', STR(raw.encode('utf-8').decode('latin1'))), V('Style', style), V('Name', name)]
+    if halign: k.append(V('HAlign', halign))
+    if wrap: k.append(V('ParagraphStyle', 'MULTILINE'))
+    if ellipsis: k.append(V('TruncationType', 'ELLIPSIS'))
+    if fit: k.append(V('AutoSize', 'SHRINK_TO_FIT_TEXTFIELD'))
+    if rich: k.append(AB('IsRichText', True))
+    if color: k.append(V('Color', color))
+    if size: k.append(['A', 'PointSize', 0x10, struct.pack('<q', size)])
+    return ITEM('UIText', *k)
+def image(name, tex, lp, color=None, flip=False, binding=None):
+    """Game texture `tex` stretched to lp (color tints it; white = as is)."""
+    k = [lp] + ([binding] if binding else []) + [_typed('SpecializedLayoutParams', 'rage__fwuiStretchParams'), V('Name', name)] + ([V('Color', color)] if color else [])
+    if flip: k.append(['A', 'FlipHorizontal', 0x20, b''])
+    return ITEM('UIImage', *k, V('TiledTextureId', tex))
+def panel(name, children, lp=None, behaviors=None, binding=None):
+    """Children stacked on top of each other (later = in front)."""
+    return ITEM('rage__fwuiPanel', lp or LP(), *_behaviors(behaviors), *([binding] if binding else []), V('Name', name), CHILDREN(*children))
+def stack(name, children, lp=None, horizontal=False, padding=16, behaviors=None, binding=None):
+    """Children in a column (or a row), `padding` apart."""
+    sp = [AD('padding', float(padding))] + ([V('orientation', 'PANEL_ORIENT_HORIZONTAL')] if horizontal else [])
+    return ITEM('rage__fwuiStackPanel', lp or LP(), *_behaviors(behaviors), _typed('SpecializedLayoutParams', 'rage__StackPanelParams', *sp),
+                *([binding] if binding else []), V('Name', name), CHILDREN(*children))
+def meter(name, w, h=12, color='COLOR_THEME_ACCENT_PRIMARY', track='COLOR_GRAY_MID', track_alpha=0x40, binding=None, lp=None):
+    """Progress bar (Value / Maximum; bind them with meter_binding)."""
+    fill = lambda c, a=None: S('FillProperties' if a is None else 'TrackProperties',
+                               _typed('FillParameters', 'rage__fwuiSolidColorParameters', V('Color', c), *([['A', 'Alpha', 0x10, struct.pack('<q', a)]] if a is not None else [])))
+    return ITEM('UIMeter', lp or CENTER(w, h), V('Name', name), fill(color), fill(track, track_alpha),
+                AD('StrokeThickness', 60.0), AD('Value', 0.0), *([binding] if binding else []))
+def marquee():
+    """Behavior: scroll text that is wider than its element (the game's timings)."""
+    return ITEM('uiTextAutoscrollBehavior', V('Name', 'marquee'), V('InitialWaitTime', 'MARQUEE_INITIAL_WAIT_TIME'),
+                V('ReverseWaitTime', 'MARQUEE_REVERSE_WAIT_TIME'), V('AccelerationTime', 'MARQUEE_ACCELERATION_TIME'),
+                V('DecelerationTime', 'MARQUEE_DECELERATION_TIME'))
+def nav(flags='NAV_FLAGS_RAYCAST'):
+    """Behavior: a navigable container. flags=None: no NavData at all (the game's grouped lists: a column of rows,
+    Up / Down step through it; NAV_FLAGS_NONE is not the same); RAYCAST = by position (only reaches navigables and
+    direct focusables)."""
+    return ITEM('uiScreenNavigationBehavior', V('Name', 'navigable'), *([S('NavData', V('Flags', flags))] if flags else []))
+def row_nav(restore=False):
+    """Behavior for a horizontal stack of buttons: Left/Right move between them (wrapping). restore=True: entering the
+    row from outside lands on the child that had focus last (or the one set_focus() names) instead of the first."""
+    return ITEM('uiScreenNavigationBehavior', V('Name', 'navigable'),
+                S('NavData', V('Flags', 'NAV_FLAGS_WRAPPING_X' + (' NAV_FLAGS_RESTORE_FOCUS_ON_NAVIGABLE_NAV' if restore else ''))))
+def set_focus(index):
+    """(behavior, binding) for a navigable container: its focused child is child `index` (the game's
+    uiSetFocusOnNavigableBehavior, FocusIndex bound to a constant). Pass the behavior with the container's navigable and
+    the binding as its binding."""
+    return ITEM('uiSetFocusOnNavigableBehavior', V('Name', 'setFocus')), bind_const('BehaviorSet.Behaviors.setFocus.FocusIndex', index)
+
+def follow_page(pages, default=None):
+    """(behavior, binding) for a navigable: its focused child follows PAGE() ({page: child}). A change of the index takes
+    the screen's focus when the navigable has it or nothing has (a hidden page's navigable, disabled, drops it): L1 / R1
+    move a tab row's selector, a page entered gets its first button."""
+    return ITEM('uiSetFocusOnNavigableBehavior', V('Name', 'setFocus')), bind_map('BehaviorSet.Behaviors.setFocus.FocusIndex', PAGE(), pages, default)
+
+TAKE = 'NAV_FLAGS_TAKE_NAVIGABLE_FOCUS_ON_FOCUS_HINT'
+def take_flag(navigable):
+    """Give a navigable behavior (nav(), row_nav(), ...) the flag that lets its setFocus take the screen's focus from
+    wherever it is (without it, setFocus only moves the focus inside the navigable while it has it)."""
+    nd = kids(navigable, 'NavData')
+    if not nd: navigable[3].append(S('NavData', V('Flags', TAKE))); return navigable
+    f = kids(nd[0], 'Flags')
+    if not f: nd[0][3].append(V('Flags', TAKE))
+    elif TAKE not in text(f[0]): set_text(f[0], text(f[0]) + ' ' + TAKE)
+    return navigable
+def focus_on_enter(pages, index=0, none=63):
+    """(behavior, BindingSet) for a navigable with take_flag(): on entering one of `pages` the selector goes to its
+    direct child `index` (a focusable one). setFocus acts on a change of FocusIndex: the host writes FPAGE twice on every
+    page change, first FPAGE_NONE (every setFocus: `none`, past the children: nothing to take), then the page (so the
+    page entered always sees a change, also between two pages sharing an element)."""
+    m = bind_map('BehaviorSet.Behaviors.setFocus.FocusIndex', FPAGE(), {p: index for p in pages}, none)
+    return ITEM('uiSetFocusOnNavigableBehavior', V('Name', 'setFocus')), m
+
+def focus_binding():
+    """BindingSet: Visible <- the parent's focusable.Focused (a focus ring)."""
+    return S('BindingSet', S('LinkRequests', _link('Visible', '^.^.BehaviorSet.Behaviors.focusable.Focused', True)))
+def button(ev, text_, w, h, bg='COLOR_GRAY_XDARK', fg='COLOR_WHITE', size=None, content=None, radius=None):
+    """Focusable button: Cross posts CELLPHONE script event `ev` (-> app_event(EV_<ev>) in C).
+    content replaces the text label (e.g. an image); radius defaults to a pill/circle."""
+    r = h // 2 if radius is None else radius
+    sel = ITEM('uiScreenSelectableBehavior', V('Name', 'selectable'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
+               S('ScriptEventOp', V('EventChannel', 'CELLPHONE'), V('HashParameter', event(ev))),
+               V('HintText', 'IB_SELECT'), V('Message', 'rage__fwuiInputMessageAccept'))
+    foc = ITEM('uiScreenFocusableBehavior', V('Name', 'focusable'))
+    ring = rect('RECT_Focus', style='WIDGET_FOCUS_ADORNMENT', radius=r, binding=focus_binding())
+    inner = panel('PAN_Inner', [rect('RECT_Bg', color=bg, radius=max(r - 8, 0)),
+                                content or label('TXT_Label', text_, 'WIDGET_HEADER_TEXT', CENTER(), color=fg, size=size)],
+                  FILL(m=(8, 8, 8, 8)))
+    return panel('BTN_' + ev, [ring, inner], CENTER(w, h), [foc, sel])
+
+# ---- bindings (element property <- a value) ----
+def _link(member, path, local=False, *extra):
+    """LinkRequests item: element member <- path (absolute 'Model.field', or local to the element's data)."""
+    return S('Item', S('MemberPath', V('PathType', 'PATH_LOCAL'), V('Path', member)),
+             S('BindingSetup', V('PathType', 'PATH_LOCAL' if local else 'PATH_ABSOLUTE'), V('Path', path)), *extra)
+def bind(member, path, time=False):
+    """BindingSet: member <- path (e.g. bind('RawText', TEXT(0))). time=True: an int of milliseconds shown as m:ss."""
+    conv = [_typed('Converter', 'rage__fwuiTimeStringValueConversion', AB('FullMilliseconds', False), AB('PrimaryUnitLeadingZero', True))] if time else []
+    return S('BindingSet', S('LinkRequests', _link(member, path, False, *conv)))
+def bind_text(path): return bind('RawText', path)
+def bind_const(member, value):
+    """BindingSet: member <- the int `value` (a model int through a dictionary conversion whose default applies to
+    every input)."""
+    b = bind(member, INT(0)); it = kids(kid(b, 'LinkRequests'), 'Item')[0]
+    it[3].append(_typed('Converter', 'rage__fwuiIntIntDictionaryConversion', AB('ApplyDefault', True), AI('Default', value), S('Dictionary')))
+    return b
+def bind_alpha(path, alphas, default=None):
+    """BindingSet: Alpha (0..100) <- int path mapped through {value: alpha} (e.g. {0: 0, 1: 100}: shown while 1).
+    default: the alpha of every other value (else they pass through as they are)."""
+    return bind_map('Alpha', path, alphas, default)
+def bind_map(member, path, values, default=None):
+    """BindingSet: int member <- int path mapped through {value: value}; default: every other value's."""
+    alphas = values
+    b = bind(member, path); it = kids(kid(b, 'LinkRequests'), 'Item')[0]
+    def ent(k, v): return ['S', 'Item', b'\0\0\0\0\x02\0', [['A', 'key', 0x60, struct.pack('<H', len(str(k))) + str(k).encode()], ['A', 'value', 0x10, struct.pack('<q', v)]]]
+    dflt = [AB('ApplyDefault', True), AI('Default', default)] if default is not None else []
+    it[3].append(_typed('Converter', 'rage__fwuiIntIntDictionaryConversion', *dflt, ['S', 'Dictionary', b'\0' * 6, [ent(k, v) for k, v in alphas.items()]]))
+    return b
+def shown_on(name, path, values, make):
+    """Elements shown only while int `path` is one of `values`: one copy of make() per run of consecutive values, each
+    in panels that test the run's bounds with Visible (an AND of two compares). Hidden elements take no input or
+    layout cost; bind_alpha(path, {v: 100}, default=0) does the same with one element (and can fade: any alpha).
+    Not for texture images: one in a panel that starts hidden stays blank when shown (use bind_alpha)."""
+    vs, runs = sorted(set(values)), []
+    for v in vs:
+        if runs and v == runs[-1][1] + 1: runs[-1][1] = v
+        else: runs.append([v, v])
+    out = []
+    for k, (lo, hi) in enumerate(runs):
+        if lo == hi: p = panel('PAN_%s%d' % (name, k), [make()], FILL(), binding=bind_if('Visible', path, lo))
+        else:
+            inner = panel('PAN_%s%dh' % (name, k), [make()], FILL(), binding=bind_if('Visible', path, hi, op='LESS_EQUAL'))
+            p = panel('PAN_%s%d' % (name, k), [inner], FILL(), binding=bind_if('Visible', path, lo, op='GREATER_EQUAL'))
+        _set_bool(p, 'Visible', False); out.append(p)
+    return out
+def merge(*sets):
+    """One BindingSet with the link requests of several (e.g. focus_binding() and bind_alpha(...) on one element)."""
+    items = [it for b in sets if b for it in kid(b, 'LinkRequests')[3]]
+    return S('BindingSet', S('LinkRequests', *items))
+def bind_meter(value_path, max_path):
+    """BindingSet for a meter: Value <- int value_path, Maximum <- int max_path."""
+    b = bind('Value', value_path); lr = kid(b, 'LinkRequests')
+    it2 = copy.deepcopy(kids(lr, 'Item')[0]); set_text(kid(kid(it2, 'MemberPath'), 'Path'), 'Maximum')
+    set_text(kid(kid(it2, 'BindingSetup'), 'Path'), max_path); lr[3].append(it2)
+    return b
+def bool_link(member, path, value, op=None):
+    """LinkRequests item: member <- (path OP value), an int compare (EQUAL by default; NOT_EQUAL, GREATER, ...).
+    A path with a '.' is absolute (Model.field), otherwise local to the element's data (e.g. a tile's _cellphoneAppId)."""
+    return S('Item', S('MemberPath', V('PathType', 'PATH_LOCAL'), V('Path', member)),
+             S('BindingSetup', *([V('PathType', 'PATH_ABSOLUTE')] if '.' in path else []), V('Path', path)),
+             _typed('Converter', 'rage__fwuiBoolValueConversion',
+                    _typed('TargetValue', 'rage__fwuiValueInt', ['A', 'value', 0x10, struct.pack('<q', value)]), *([V('Operator', op)] if op else [])))
+def bind_if(member, path, value, op=None):
+    """BindingSet: bool member (e.g. 'Visible') <- (int path OP value)."""
+    return S('BindingSet', S('LinkRequests', bool_link(member, path, value, op)))
+
+# ---- pages: an app has up to 8 screens (page 0 = @app.screen, more with @app.page(n); ui.ABOUT = the About page) ----
+# Each page is its own screen file. page_link(n) on an element: focusing it posts PAGE_<n> (the host then puts page n's
+# file in place), Cross follows the launcher link (framework PAGE_LINK) to page n's loader, a sibling of page 0.
+NPAGES, ABOUT = 8, 7
+PAGE_LINK, HOME_LINK = 'app_page_', 'app_home'   # launcher links: to page <i> (PAGE_LINK + i), to page 0
+UP = 'PAGE_UP'     # App(parents={page: UP}): Circle goes back to the tab the page was opened from (single screen)
+SINGLE = False     # App(single=True) while it builds: page_link posts PAGE_<n> on Cross, no loads
+PAGE_MAP = {}      # page number -> index in the app's screen files (App.build sets it; the host's PAGE_<i> is the index)
+def goto(n):
+    """Hash parameter of the host's 'next screen = page n' focus event."""
+    assert 0 <= n < NPAGES; return 'PAGE_%d' % PAGE_MAP.get(n, n)
+def selectable(hash_param):
+    """Behavior: Cross posts CELLPHONE script event hash_param (an app event name via event())."""
+    return ITEM('uiScreenSelectableBehavior', V('Name', 'selectable'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
+                S('ScriptEventOp', V('EventChannel', 'CELLPHONE'), V('HashParameter', hash_param)),
+                V('HintText', 'IB_SELECT'), V('Message', 'rage__fwuiInputMessageAccept'))
+def focusable(): return ITEM('uiScreenFocusableBehavior', V('Name', 'focusable'))
+def adjustable(hash_param):
+    """Behavior: D-pad Left / Right on the focused element post CELLPHONE script event hash_param (the game's
+    uiScreenAdjustableEventBehavior: the phone's input context turns Left / Right into DataAdjustableHorizontal -1 / +1,
+    without taking the navigation). The host gives the app event i for Right and PHONE_EV_LEFT | i for Left."""
+    return ITEM('uiScreenAdjustableEventBehavior', V('Name', 'adjust'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
+                S('ScriptEventOp', V('EventChannel', 'CELLPHONE'), V('HashParameter', hash_param)), V('HintText', 'IB_ADJUST'))
+def switch(name, on, lp=None, on_color='COLOR_THEME_ACCENT_PRIMARY', off_color='COLOR_GRAY_MID', w=96, h=56):
+    """An on/off switch (as the phone's settings toggle: a pill, a white knob at the right while on). on(): a fresh
+    alpha binding, 100 while on and 0 while off (e.g. lambda: bind_alpha(INT(2), {1: 100}, default=0)); every part
+    is always in the tree and fades by alpha (no hidden panels: their textures and layout stay valid)."""
+    def off(): b = on(); _invert_alpha(b); return b
+    k = h - 8
+    def knob(right, b): return rect('RECT_%sKnob%s' % (name, 'On' if right else 'Off'), color='COLOR_PURE_WHITE', radius=k // 2, binding=b,
+                                     lp=LP(k, k, ha='HALIGN_RIGHT' if right else 'HALIGN_LEFT', va='VALIGN_CENTER', m=(0, 0, 4, 0) if right else (4, 0, 0, 0)))
+    return panel('PAN_%s' % name, [rect('RECT_%sOff' % name, color=off_color, radius=h // 2, binding=off()),
+                                   rect('RECT_%sOn' % name, color=on_color, radius=h // 2, binding=on()),
+                                   knob(False, off()), knob(True, on())], lp or LP(w, h, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, 24, 0)))
+def _invert_alpha(b):
+    """An alpha binding made by bind_alpha (dictionary + default): 100 <-> 0 in every entry and the default."""
+    def walk(n):
+        if n[0] == 'A' and n[1] in ('value', 'Default') and n[2] == 0x10: n[3] = struct.pack('<q', 100 - struct.unpack('<q', n[3])[0])
+        elif n[0] == 'S': [walk(c) for c in n[3]]
+    walk(b)
+def page_link(n, current=None):
+    """Behaviors for an element that opens page n: focusable, focus -> PAGE_<n>, Cross -> the launcher link that loads
+    it (page 0 = back to the app's first screen, kept loaded by the app state). current: the page being built
+    (a link to it is just focusable: Home is loaded once, a page can't open itself)."""
+    from .game import flowop
+    if SINGLE: return [focusable(), selectable(goto(n))]   # one screen: the host shows page n (the same on every page)
+    if n == current: return [focusable()]
+    sel = ITEM('uiScreenSelectableBehavior', V('Name', 'selectable'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
+               flowop(HOME_LINK if n == 0 else '%s%d' % (PAGE_LINK, PAGE_MAP.get(n, n))),
+               V('HintText', 'IB_SELECT'), V('Message', 'rage__fwuiInputMessageAccept'))
+    return [focusable(), ITEM('uiFocusedScriptEventBehavior', V('Name', 'focus'), V('EventChannel', 'CELLPHONE'), V('HashParameter', goto(n))), sel]

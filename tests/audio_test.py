@@ -1,6 +1,7 @@
 """Exercise Digamma's audio worker with mock PS5 ports and a local PCM receiver."""
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -226,6 +227,11 @@ static void check_interpolation(void)
     for (size_t sample = 0; sample < audio.count; ++sample)
         assert(audio.pcm[sample][0] == (int16_t)(sample * 500) &&
                audio.pcm[sample][1] == audio.pcm[sample][0]);
+    int16_t source[start_buffer * channels], block[grain * channels];
+    for (int i = 0; i < start_buffer * channels; ++i) source[i] = (int16_t)(i - grain);
+    digamma_audio_feed(source, start_buffer, rate, channels);
+    assert(fill_block(block, 0));
+    assert(!memcmp(block + 4 * channels, source, (grain - 4) * channels * sizeof *source));
     digamma_audio_active(0);
 }
 
@@ -241,8 +247,9 @@ int main(void)
     check_interpolation();
 
     receiver(1);   // The peer sees the lease, but cannot yet play audio.
+    digamma_audio_volume(50);
     assert(digamma_audio_active(1) == 0);
-    feed_mono(700);
+    feed_mono(1400);  // The Plexify mock expects 700 on both channels.
     wait_count(&sent_silence, 1);
     assert(counter(&sent_audio) == 0 && counter(&native_opened) == 0);
     receiver(2);
@@ -261,8 +268,9 @@ int main(void)
     // A legacy receiver that never becomes ready must release the probe.
     receiver(1);
     const int network_before = counter(&sent_audio);
+    digamma_audio_volume(75);
     assert(digamma_audio_active(1) == 0);
-    feed_mono(900);
+    feed_mono(1200);  // The native port mock expects 900.
     wait_count(&native_audio, 2);
     wait_status("Game audio on PS5 background output");
     assert(counter(&native_opened) == 1 && counter(&background_opened) == 1);
@@ -281,7 +289,7 @@ int main(void)
     fail_background_open = 1;
     pthread_mutex_unlock(&mock_lock);
     assert(digamma_audio_active(1) == 0);
-    feed_mono(900);
+    feed_mono(1200);
     wait_status("Game audio on PS5 main output");
     digamma_audio_stats(&stats);
     assert(stats.background_result == -19 && stats.main_result == 30);
@@ -292,7 +300,7 @@ int main(void)
     fail_background_write = 1;
     pthread_mutex_unlock(&mock_lock);
     assert(digamma_audio_active(1) == 0);
-    feed_mono(900);
+    feed_mono(1200);
     wait_status("Game audio on PS5 main output");
     assert(counter(&background_opened) == 3 && counter(&main_opened) == 2);
     assert(counter(&volume_set) == 4);
@@ -308,12 +316,35 @@ int main(void)
     local_read(block);
     assert(block[0] == 0 && block[1] == 0);
     assert(digamma_audio_active(1) == 0);
-    feed_mono(900);
+    feed_mono(1200);
     local_read(block);
     assert(block[0] == 900 && block[1] == 900);
     assert(!strcmp(digamma_audio_status(), "Game audio streaming to FruityMusic"));
     digamma_audio_stats(&stats);
     assert(stats.input_frames == 4096 && stats.output_frames == grain && stats.peak == 900);
+    // Changes also apply to samples queued before the adjustment.
+    digamma_audio_volume(25);
+    local_read(block);
+    for (size_t i = 0; i < grain * channels; ++i) assert(block[i] == 300);
+    digamma_audio_volume(0);
+    local_read(block);
+    for (size_t i = 0; i < grain * channels; ++i) assert(!block[i]);
+    digamma_audio_volume(150);
+    local_read(block);
+    for (size_t i = 0; i < grain * channels; ++i) assert(block[i] == 1200);
+    assert(digamma_audio_active(0) == 0 && digamma_audio_active(1) == 0);
+    int16_t stereo[start_buffer * channels];
+    for (size_t i = 0; i < start_buffer; ++i) {
+        stereo[2*i] = INT16_MIN;
+        stereo[2*i+1] = INT16_MAX;
+    }
+    digamma_audio_feed(stereo, start_buffer, rate, channels);
+    local_read(block);
+    assert(!memcmp(stereo, block, sizeof block));
+    digamma_audio_volume(50);
+    local_read(block);
+    for (size_t i = 0; i < grain; ++i)
+        assert(block[2*i] == -16384 && block[2*i+1] == 16383);
     assert(counter(&native_opened) == direct_before_source && counter(&sent_silence) == probe_before_source);
     assert(digamma_audio_active(0) == 0);
     local_read(block);
@@ -321,7 +352,7 @@ int main(void)
     assert(digamma_audio_set_fruitymusic(0) == 0 && !local_read);
     digamma_audio_shutdown();
     assert(digamma_audio_active(1) == -1);
-    puts("Passed interpolation, exclusive FruityMusic and Plexify routing, PS5 fallback and mute/release");
+    puts("Passed interpolation, per-route gain, exclusive FruityMusic and Plexify routing, PS5 fallback and mute/release");
 }
 """
 
@@ -339,7 +370,11 @@ def main():
         test.write_text(PRELUDE + portable_body + HARNESS, encoding="utf-8")
         subprocess.run([args.cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-I", ROOT, test, "-pthread", "-o", result], check=True)
-        subprocess.run([result], check=True)
+        # LLVM-MinGW ships the pthread runtime alongside Clang.
+        env = dict(os.environ)
+        if Path(args.cc).parent != Path("."):
+            env["PATH"] = str(Path(args.cc).resolve().parent) + os.pathsep + env["PATH"]
+        subprocess.run([result], check=True, env=env, timeout=30)
 
 
 if __name__ == "__main__":

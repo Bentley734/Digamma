@@ -40,6 +40,9 @@ struct digamma_core {
     void (*close)(void);
     void (*set_audio)(digamma_audio_sink sink);
     void (*frame_with_video)(uint16_t keys, int draw_video);
+    size_t (*state_size)(void);
+    int (*state_write)(void *data, size_t size);
+    int (*state_read)(const void *data, size_t size);
 };
 
 enum digamma_system {
@@ -55,6 +58,12 @@ void digamma_frame_with_video(uint16_t keys, int draw_video);
 void digamma_set_audio_sink(digamma_audio_sink sink);
 double digamma_frame_seconds(void);
 struct digamma_video digamma_pixels(void);
+/* Native snapshots are taken between frames. Use a malloc-aligned buffer
+   of exactly digamma_state_size() bytes (zero means unsupported). Only restore
+   verified snapshots for this ROM and build. Battery RAM stays current. */
+size_t digamma_state_size(void);
+int digamma_state_write(void *data, size_t size);
+int digamma_state_read(const void *data, size_t size);
 int digamma_save(void);
 void digamma_close(void);
 

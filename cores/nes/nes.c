@@ -194,7 +194,18 @@ static struct digamma_battery battery(void)
     };
 }
 
+static int state_write(void *data, size_t size)
+{
+    return retro_serialize(data, size) ? 0 : -1;
+}
+
+static int state_read(const void *data, size_t size)
+{
+    return retro_unserialize(data, size) ? 0 : -1;
+}
+
 const struct digamma_core digamma_nes_core = {
     .load = load, .frame = frame, .video = current_video, .rate = frame_rate,
     .battery = battery, .close = close_game, .set_audio = set_audio,
+    .state_size = retro_serialize_size, .state_write = state_write, .state_read = state_read,
 };

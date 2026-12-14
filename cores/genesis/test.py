@@ -8,8 +8,6 @@ from pathlib import Path
 import struct
 import subprocess
 
-from build import sources
-
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path("cores/genesis")
@@ -41,7 +39,6 @@ def demo(audio=False):
     emit(0x33FC, 0x8144, 0x00C0, 0x0004)          # enable display in Mode 5
     emit(0x33FC, 0x8C81, 0x00C0, 0x0004)          # use 320 pixels per scanline
     emit(0x13FC, 0x0040, 0x00A1, 0x0009)          # make controller TH an output
-    emit(0x13FC, 0x0000, 0x00A1, 0x0003)          # select buttons A and Start
     if audio:
         emit(0x13FC, 0x0080, 0x00C0, 0x0011)      # PSG tone 0, period 128
         emit(0x13FC, 0x0008, 0x00C0, 0x0011)
@@ -54,6 +51,7 @@ def demo(audio=False):
         emit(0x13FC, 0x0080, 0x00A0, 0x4001)
         emit(0x13FC, 0x002A, 0x00A0, 0x4000)      # select DAC data register
     loop = pc
+    emit(0x13FC, 0x0000, 0x00A1, 0x0003)          # select buttons A and Start
     emit(0x1039, 0x00A1, 0x0003, 0x0800, 0x0004)  # read controller A bit (active low)
     not_pressed_branch = pc
     emit(0x6600)                                  # BNE when A is released
@@ -74,6 +72,8 @@ def demo(audio=False):
 
 
 def main():
+    from build import sources
+
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--clang", type=Path, required=True)
     options.add_argument("--sdk", type=Path)

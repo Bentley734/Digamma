@@ -285,7 +285,43 @@ static struct digamma_battery battery(void)
     return (struct digamma_battery){ emu->state.external_ram.buffer, emu->state.external_ram.size };
 }
 
+/* ClownMDEmu's backup excludes the controller handshake and the host's
+   converted colors. Neither is guaranteed to be rewritten on the next frame. */
+struct md_snapshot {
+    ClownMDEmu_StateBackup machine;
+    ControllerManager_State controllers;
+    uint32_t colors[256];
+};
+
+static size_t state_size(void)
+{
+    return emu ? sizeof(struct md_snapshot) : 0;
+}
+
+static int state_write(void *data, size_t size)
+{
+    struct md_snapshot *state = data;
+    if (size != sizeof *state) return -1;
+    ClownMDEmu_SaveState(emu, &state->machine);
+    state->controllers = emu->controller_manager.state;
+    memcpy(state->colors, palette, sizeof palette);
+    return 0;
+}
+
+static int state_read(const void *data, size_t size)
+{
+    const struct md_snapshot *state = data;
+    if (size != sizeof *state || !state->machine.general.cartridge_inserted ||
+        state->machine.general.external_ram.size != emu->state.external_ram.size)
+        return -1;
+    ClownMDEmu_LoadState(emu, &state->machine);
+    emu->controller_manager.state = state->controllers;
+    memcpy(palette, state->colors, sizeof palette);
+    return 0;
+}
+
 const struct digamma_core digamma_genesis_core = {
     .load = load, .frame = frame, .video = current_video, .rate = frame_rate,
     .battery = battery, .close = close_game, .set_audio = set_audio,
+    .state_size = state_size, .state_write = state_write, .state_read = state_read,
 };

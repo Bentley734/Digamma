@@ -1,0 +1,317 @@
+"""Build a Digamma layout for the original or upgraded FruitBasket compat17 host."""
+
+import argparse
+import copy
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
+from phonekit import App, ui
+from phonekit.game import find, kid, named, set_bool, text
+
+from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, compat_skin_pieces, skin_pieces
+
+
+HD = False
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", nargs="?", default="build")
+    parser.add_argument("--hd", action="store_true", help="Use the upgraded host's nine replaceable tiles")
+    args = parser.parse_args()
+    HD = args.hd
+
+PLAY_PAGE = 1
+PLAY_START = 120
+FIRST_LIBRARY_PAGE = 2
+SYSTEMS = ("Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis")
+ROW_COUNT = 5
+# The host matches the slug, exact texture keys, dimensions and order.
+DISPLAY_TEXTURE = "audio_mix_haitian"
+SKIN_TEXTURES = {
+    "pocket-black": ("vehicle_weapon_rocket_off", "vehicle_weapon_lmg_off"),
+    "atomic-purple": ("vehicle_weapon_minigun", "vehicle_weapon_rocket"),  # Atomic Pink
+}
+HD_TEXTURES = (*SKIN_TEXTURES["pocket-black"], *SKIN_TEXTURES["atomic-purple"],
+               "vehicle_weapon_lmg", "vehicle_hook", "vehicle_hook_off", "vehicle_tow", "vehicle_tow_off")
+
+WIDTH = 762
+INK = "COLOR_PURE_WHITE"
+MUTED = "COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM"
+ACCENT = "COLOR_VALUE_POSITIVE"
+BLACK = "COLOR_PURE_BLACK"
+
+
+def show_when(widget, path, value, op=None):
+    widget[3].insert(2, ui.bind_if("Visible", path, value, op))
+    set_bool(widget, "Visible", False)
+    return widget
+
+
+def line(name, title=" ", *, size=35, color=INK, width=WIDTH, height=60,
+         align="LEFT", slot=None, wrap=False, rich=False, margins=None):
+    return ui.label(
+        name, title, "WIDGET_SUBHEADER_TEXT",
+        ui.LP(width, height, ha="HALIGN_CENTER", va="VALIGN_CENTER", m=margins),
+        color=color, size=size, halign=align, wrap=wrap, ellipsis=not wrap, rich=rich,
+        binding=ui.bind_text(ui.TEXT(slot)) if slot is not None else None,
+    )
+
+
+def row(name, *children, gap=12):
+    return ui.stack(name, list(children), ui.LP(ha="HALIGN_CENTER"), horizontal=True,
+                    padding=gap, behaviors=[ui.row_nav()])
+
+
+def page_tile(name, page, width, height, children, *, primary=False, highlighted=True):
+    return ui.panel(
+        name,
+        [ui.rect(f"{name}Focus", style="WIDGET_FOCUS_ADORNMENT", radius=18,
+                 binding=ui.focus_binding() if highlighted else None),
+         ui.panel("TileInterior", [
+             ui.rect("TileSurface", ACCENT if primary else BLACK, radius=14, alpha=94 if primary else 79),
+             *children,
+         ], ui.FILL(m=(6, 6, 6, 6)))],
+        ui.LP(width, height), ui.page_link(page),
+    )
+
+
+def gameplay_image(name, texture, layout, states, *, fill=False):
+    image = ui.image(name, texture, layout, binding=ui.bind_alpha(ui.INT(2), states, default=0))
+    if fill:
+        # compat17 predates ui.image(fill=True). Restore the packed tile's aspect ratio.
+        kid(image, "SpecializedLayoutParams")[3].append(ui.V("Stretch", "FILL"))
+    image[3].insert(2, ui.AI("Alpha", 0))
+    return image
+
+
+def controls_card():
+    information = ui.stack("ControlLabels", [
+        line("CartridgeTitle", size=37, slot=0, width=720, height=60, align="CENTER"),
+        line("ControlRow1", size=29, slot=3, width=710, height=76, align="CENTER", wrap=True, rich=True),
+        line("ControlRow2", size=29, slot=4, width=710, height=76, align="CENTER", wrap=True, rich=True),
+        line("AudioShortcut", size=28, slot=2, width=710, height=54, align="CENTER", color=ACCENT),
+    ], ui.LP(ha="HALIGN_CENTER", m=(0, 15, 0, 0)), padding=0)
+    hint = ui.panel(
+        "ControllerOverlay", [ui.rect("HintBackdrop", BLACK, radius=20, alpha=94), information],
+        ui.LP(798, 290, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
+    )
+    return show_when(hint, ui.INT(1), 1)
+
+
+def tools_card():
+    # The app owns the cursor on this page. No extra phone navigation targets.
+    details = ui.stack("ToolDetails", [
+        line("ToolsTitle", "Game tools", size=44, height=70, width=700, align="CENTER"),
+        line("ToolsGame", slot=0, size=31, height=56, width=700, align="CENTER", color=MUTED),
+        ui.panel("SelectedTool", [
+            ui.rect("SelectedBack", "COLOR_GRAY_XDARK", radius=18),
+            ui.stack("ToolValues", [
+                line("ToolName", slot=2, size=38, height=66, width=660, align="CENTER", color=ACCENT),
+                line("ToolValue", slot=1, size=33, height=98, width=660, align="CENTER", wrap=True),
+            ], ui.CENTER(), padding=0),
+        ], ui.LP(706, 186, ha="HALIGN_CENTER")),
+        line("ToolActions", slot=3, size=30, width=704, height=100, wrap=True, rich=True, align="CENTER"),
+        line("ToolNavigation", slot=4, size=29, width=704, height=92, wrap=True, rich=True,
+             align="CENTER", color=MUTED),
+    ], ui.CENTER(), padding=8)
+    card = ui.panel("GameTools", [
+        ui.rect("ToolsBackdrop", BLACK, radius=22, alpha=97), details,
+    ], ui.LP(798, 596, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 30)))
+    return show_when(card, ui.INT(1), 2)
+
+
+def frame_states(themes, scales, ready=(0, 1)):
+    # 0 = menus, 120 = starting. Odd values identify the classic theme or
+    # HD shape modulo six. Adding 36 acknowledges the skin without changing it.
+    return {PLAY_START + 2 * theme + 1 + 6 * scale + 36 * painted: 100
+            for theme in themes for scale in scales for painted in ready}
+
+
+def shell_images():
+    if HD:
+        for shape, grid, scales in ((0, PANEL_GRID, (2, 3, 4, 5)), (1, SP_GRID, (1, 2, 3, 5))):
+            states = frame_states((shape,), scales, ready=(1,))
+            for i, (x, y, side) in enumerate(grid):
+                layout = ui.LP(side, side, ha="HALIGN_LEFT", m=(x, y, 0, 0))
+                yield gameplay_image(f"Shell{shape}_{i}", skin_tiles[i], layout, states)
+        return
+    width, height = PHONE_WIDTH // 2, PHONE_HEIGHT // 2
+    for theme, pair in enumerate(skin_tiles):
+        states = frame_states((theme,), range(2, 6), ready=(1,))
+        for i, tile in enumerate(pair):
+            layout = ui.LP(width, height, ha="HALIGN_LEFT", m=(i * width, height, 0, 0))
+            yield gameplay_image(f"Shell{theme}_{i}", tile, layout, states, fill=True)
+
+
+def gameplay_textures():
+    # Texture parents must stay visible at creation. Set each image's own alpha
+    # from the mode, then suppress stale frames when navigating away from Play.
+    images = list(shell_images())
+    groups = [("Themed", (0,) if HD else (0, 1), 389, 826, (2, 3, 4, 5)),
+              ("Plain", (2,), PHONE_HEIGHT // 2, 856, (2, 3, 4, 5))]
+    if HD:
+        groups.append(("SP", (1,), 328, 656, (1, 2, 3, 5)))
+    for group, themes, center, fit, scales in groups:
+        for scale in scales:
+            side = fit if scale == 5 else scale * 256
+            name = f"Fit{group}" if scale == 5 else f"Integer{group}{scale}"
+            layout = ui.LP(side, side, ha="HALIGN_CENTER", m=(0, center - side // 2, 0, 0))
+            images.append(gameplay_image(name, display, layout, frame_states(themes, (scale,))))
+    textures = ui.panel("GameplayTextures", images, ui.FILL(),
+                        binding=ui.bind_alpha(ui.PAGE(), {PLAY_PAGE: 100}, default=0))
+    textures[3].insert(2, ui.AI("Alpha", 0))
+    return textures
+
+
+def play_layer(name, children):
+    # Keep the opaque backdrop and HUD out of the menu's draw tree, even
+    # before the first model update. Each Visible binding checks one condition.
+    active = show_when(ui.panel(name + "Active", children, ui.FILL()), ui.INT(2), PLAY_START, "GREATER_EQUAL")
+    return show_when(ui.panel(name + "Page", [active], ui.FILL()), ui.PAGE(), PLAY_PAGE)
+
+
+def gameplay_canvas():
+    return ui.panel("GameplayCanvas", [
+        play_layer("Backdrop", [ui.rect("GameplayBlack", BLACK)]),
+        gameplay_textures(),
+        play_layer("Hud", [notice("GameplayMessage", top=30), controls_card(), tools_card()]),
+    ], ui.FILL())
+
+
+class DigammaLayout(App):
+    def _single_screen(self, pages):
+        top, tree = super()._single_screen(pages)
+        # A Resume tile is conditional, so don't use it as the boot focus.
+        named(tree, "ResumeGameFocus")[3].insert(2, ui.focus_binding())
+
+        # The gameplay canvas spans both grid rows. Menu pages keep the SDK scrolling content.
+        grid = named(tree, "GRD_Content")
+        children = kid(grid, "Children")[3]
+        children[:] = [
+            element for element in children
+            if not find([element], lambda node: node[1] == "Name" and text(node) == "GameplayPlaceholder")
+        ]
+        canvas = gameplay_canvas()
+        canvas[3].insert(2, copy.deepcopy(kid(named(tree, "RECT_Background"), "DependencyLayoutParams")))
+        children.append(canvas)
+        return top, tree
+
+
+app = DigammaLayout(
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.4",
+    header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
+    changes="Fix Settings navigation and library visibility" + (" and support high-resolution skins" if HD else ""),
+    parents={PLAY_PAGE: ui.UP},
+)
+
+# The live frame shares the launcher icon on this host.
+app.icon_src = PHONE_ICON
+app.icon_texture = display = app.picture(PHONE_ICON, 256, 0.5, tex=DISPLAY_TEXTURE, slot="display")
+if HD:
+    skin_tiles = [app.picture(art, 128, tex=tex, slot=f"shell{i}")
+                  for i, (art, tex) in enumerate(zip(skin_pieces("pocket-black"), HD_TEXTURES))]
+else:
+    skin_tiles = [
+        tuple(app.picture(art, 128, tex=tex, slot=f"skin_{theme.replace('-', '_')}_{half}")
+              for half, (art, tex) in enumerate(zip(compat_skin_pieces(theme), names)))
+        for theme, names in SKIN_TEXTURES.items()
+    ]
+
+
+def heading(name, title):
+    return line(name, title, size=43, height=76)
+
+
+def system_tile(index):
+    return page_tile(f"System{index}", FIRST_LIBRARY_PAGE + index, 375, 100, [
+        ui.label("SystemName", SYSTEMS[index], lp=ui.CENTER(332, 63), color=INK,
+                 size=35, halign="LEFT", fit=True),
+    ])
+
+
+def setting(event, slot):
+    content = ui.panel(f"{event}Content", [
+        line("SettingPrev", "‹", size=44, width=WIDTH - 72, color=ACCENT),
+        line("SettingNext", "›", size=44, width=WIDTH - 72, color=ACCENT, align="RIGHT"),
+        ui.label("SettingValue", " ", lp=ui.CENTER(WIDTH - 148, 64), color=INK,
+                 size=35, halign="CENTER", fit=True, binding=ui.bind_text(ui.TEXT(slot))),
+    ], ui.FILL())
+    button = ui.button(event, "", WIDTH, 94, radius=18, content=content)
+    kid(kid(button, "BehaviorSet"), "Behaviors")[3].append(ui.adjustable(event))
+    # A bare button after a navigable row is skipped on Down. Keep each
+    # setting in its own vertical group so Left/Right still adjust the value.
+    button[3].insert(button[3].index(kid(button, "Name")),
+                     ui.bind_if("BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE(), 0))
+    return ui.stack("Nav_" + event, [button], ui.LP(ha="HALIGN_CENTER"),
+                    padding=0, behaviors=[ui.nav(None)])
+
+
+def resume_tile():
+    tile = page_tile("ResumeGame", PLAY_PAGE, WIDTH, 80, [
+        ui.label("ResumeTitle", "Quick Resume", lp=ui.CENTER(WIDTH - 60, 64), color=BLACK, size=34,
+                 ellipsis=True, binding=ui.bind_text(ui.TEXT(0)))
+    ], primary=True, highlighted=False)
+    return show_when(row("ResumeRow", tile), ui.INT(1), 1)
+
+
+def notice(name, top=0):
+    card = ui.panel(name, [
+        ui.rect("NoticeBack", BLACK, radius=18, alpha=86),
+        line(f"{name}Text", size=31, width=706, slot=5, height=88, wrap=True),
+    ], ui.LP(WIDTH, 92, ha="HALIGN_CENTER", m=(0, top, 0, 0)))
+    return show_when(card, ui.INT(0), 1)
+
+
+@app.screen
+def library_home():
+    return ui.stack("LibraryHome", [
+        heading("LibraryHeading", "Cartridge library"), notice("LibraryNotice"), resume_tile(),
+        *(row(f"Systems{index // 2}", system_tile(index), system_tile(index + 1))
+          for index in range(0, len(SYSTEMS), 2)),
+        row("LibraryActions", ui.button("DIGAMMA_REFRESH", "Refresh", WIDTH, 78, size=31, radius=18)),
+        heading("SettingsHeading", "Settings"),
+        setting("DIGAMMA_OPTION", 1), setting("DIGAMMA_ADJUST", 2),
+        line("SettingsHelp", slot=3, size=30, height=104, wrap=True, rich=True, color=MUTED),
+    ], ui.LP(), padding=12)
+
+
+def cartridge(index):
+    item = ui.button(
+        f"DIGAMMA_CART{index}", "", WIDTH, 93, radius=18,
+        content=line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT"),
+    )
+    return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
+
+
+def system_library():
+    start = page_tile("StartGame", PLAY_PAGE, WIDTH, 82, [
+        ui.label("StartText", "Play selected cartridge", lp=ui.CENTER(), color=BLACK, size=35)
+    ], primary=True)
+    return ui.stack("SystemLibrary", [
+        ui.panel("SystemHeading", [
+            show_when(heading(f"SystemTitle{i}", title), ui.PAGE(), FIRST_LIBRARY_PAGE + i)
+            for i, title in enumerate(SYSTEMS)
+        ], ui.LP(WIDTH, 76)),
+        ui.panel("Range", [ui.rect("RangeTint", BLACK, radius=18, alpha=72),
+            line("CartridgeRange", size=30, slot=5, width=706, height=82, wrap=True)], ui.LP(WIDTH, 86)),
+        row("LibraryPaging",
+            ui.button("DIGAMMA_PREV", "Previous", 244, 72, size=28, radius=18),
+            ui.button("DIGAMMA_NEXT", "Next", 244, 72, size=28, radius=18),
+            ui.button("DIGAMMA_REFRESH", "Refresh", 244, 72, size=28, radius=18)),
+        *(cartridge(index) for index in range(ROW_COUNT)),
+        show_when(row("StartRow", start), ui.INT(1), 1),
+    ], ui.LP(), padding=13)
+
+
+@app.page(PLAY_PAGE)
+def play():
+    return ui.panel("GameplayPlaceholder", [], ui.FILL())
+
+
+for page in range(FIRST_LIBRARY_PAGE, FIRST_LIBRARY_PAGE + len(SYSTEMS)):
+    app.page(page)(system_library)
+
+
+if __name__ == "__main__":
+    app.build(os.path.abspath(args.out))

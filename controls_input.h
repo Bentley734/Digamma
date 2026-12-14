@@ -18,6 +18,39 @@ struct digamma_l1_input {
     double pressed_at;
 };
 
+struct digamma_l3_input {
+    uint16_t action;
+    int pending;
+    double pressed_at;
+};
+
+/* Resolve L3 after the app has checked L3 + R3. Give the other stick a
+ * short window to join, and preserve a quick tap as one cartridge edge.
+ * Latch the selected action until release, even if Select comes up first. */
+static inline void digamma_l3_filter(struct digamma_l3_input *l3, struct digamma_l1_input *select,
+                                    double now, int direct, int extra, uint16_t *held, uint16_t *pressed)
+{
+    int down = (*held & FB_DIGAMMA_L3) != 0;
+    int edge = (*pressed & FB_DIGAMMA_L3) != 0;
+    *held &= ~FB_DIGAMMA_L3;
+    *pressed &= ~FB_DIGAMMA_L3;
+    if (edge) {
+        int shifted = extra && ((*held | *pressed) & DIGAMMA_SELECT);
+        l3->action = shifted ? FB_DIGAMMA_L3 : direct ? DIGAMMA_START : FB_DIGAMMA_R2;
+        l3->pending = 1;
+        l3->pressed_at = now;
+        if (shifted) select->phase = DIGAMMA_L1_WAIT_RELEASE;
+    }
+    if (!l3->action) return;
+    if (l3->pending) {
+        if (down && now - l3->pressed_at < .09 && now >= l3->pressed_at) return;
+        *pressed |= l3->action;
+        l3->pending = 0;
+    }
+    if (down) *held |= l3->action;
+    else l3->action = 0;
+}
+
 /* The host sends Cross as A, Square as B, and Triangle in its own bit.
  * Rotate those three inputs so SNES X and Genesis C stay reachable on Cross. */
 static inline uint16_t digamma_square_triangle(uint16_t buttons)

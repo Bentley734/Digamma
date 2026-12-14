@@ -49,7 +49,8 @@ static void *presentation_worker(void *unused)
         presentation.have_pending = 0;
         pthread_mutex_unlock(&presentation.lock);
 
-        int result = work.fit ? digamma_encode_fit_video(work.video, encoded) :
+        int result = work.fit == PRESENT_SP_FIT ? digamma_encode_sp_video(work.video, encoded) :
+                     work.fit ? digamma_encode_fit_video(work.video, encoded) :
                                digamma_encode_video(work.video, work.system, encoded);
 
         pthread_mutex_lock(&presentation.lock);

@@ -8,8 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 
-from build import NES, ROOT, sources
-
 
 def demo():
     """Hand-assembled 6502 program, with the universal color controlled by A."""
@@ -29,6 +27,8 @@ def demo():
 
 
 def main():
+    from build import NES, ROOT, sources
+
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--clang", type=Path, required=True)
     options.add_argument("--sdk", type=Path)

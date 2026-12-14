@@ -6,9 +6,13 @@
 #define DIGAMMA_FRAME_SIDE 256u
 #define DIGAMMA_FRAME_BYTES (DIGAMMA_FRAME_SIDE * DIGAMMA_FRAME_SIDE)
 
+/* Static FruitBasket pictures use 128 x 128 packed RGBA and 16 KiB BC7.
+ * Safe on the app thread while the renderer encodes a live frame. */
+void digamma_encode_tile(const uint8_t *rgba, uint8_t *out);
+
 enum digamma_theme {
     DIGAMMA_THEME_POCKET_BLACK,
-    DIGAMMA_THEME_ATOMIC_PURPLE,
+    DIGAMMA_THEME_ATOMIC_PINK,
     DIGAMMA_THEME_PLAIN,
     DIGAMMA_THEME_COUNT,
 };
@@ -24,6 +28,9 @@ int digamma_encode_video(struct digamma_video video, enum digamma_system system,
 /* Scale the complete source raster into a centered 256×240 aperture while
  * preserving its aspect ratio to the nearest texel. */
 int digamma_encode_fit_video(struct digamma_video video, uint8_t out[DIGAMMA_FRAME_BYTES]);
+/* The SP's 3:2 aperture needs a shorter fit grid than an open panel. */
+int digamma_encode_sp_video(struct digamma_video video, uint8_t out[DIGAMMA_FRAME_BYTES]);
+unsigned digamma_sp_scale(struct digamma_video video);
 /* The square phone image displays each encoded pixel at this integer multiple. */
 unsigned digamma_video_scale(struct digamma_video video, enum digamma_system system,
                              enum digamma_theme theme);

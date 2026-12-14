@@ -9,7 +9,8 @@ static int ready;
 
 int digamma_present_submit(struct digamma_video video, enum digamma_system system, int fit, unsigned scale)
 {
-    int status = fit ? digamma_encode_fit_video(video, frame) : digamma_encode_video(video, system, frame);
+    int status = fit == PRESENT_SP_FIT ? digamma_encode_sp_video(video, frame) :
+                 fit ? digamma_encode_fit_video(video, frame) : digamma_encode_video(video, system, frame);
     frame_scale = scale;
     ready = status == 0;
     return status;

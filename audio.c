@@ -61,6 +61,7 @@ static struct {
     pthread_t thread;
     enum status status;
     int active, running, stopping;
+    int volume_percent;
     int fruitymusic_enabled, fruitymusic_error, fruitymusic_primed;
     uint64_t session;
     size_t read, count;
@@ -71,6 +72,7 @@ static struct {
 } audio = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .update = PTHREAD_COND_INITIALIZER,
+    .volume_percent = 100,
 };
 
 static uint64_t now_us(void)
@@ -143,6 +145,13 @@ void digamma_audio_feed(const int16_t *samples, size_t frames, unsigned hz, unsi
     pthread_mutex_unlock(&audio.lock);
 }
 
+void digamma_audio_volume(unsigned percent)
+{
+    pthread_mutex_lock(&audio.lock);
+    audio.volume_percent = percent > 100 ? 100 : (int)percent;
+    pthread_mutex_unlock(&audio.lock);
+}
+
 static int fill_block(int16_t out[grain * channels], int primed)
 {
     if (audio.count < (size_t)(primed ? grain : start_buffer)) {
@@ -155,6 +164,12 @@ static int fill_block(int16_t out[grain * channels], int primed)
     memcpy(out + first * channels, audio.pcm, (grain - first) * sizeof audio.pcm[0]);
     audio.read = (audio.read + grain) % capacity;
     audio.count -= grain;
+    /* All routes take a block under the lock. Applying gain here also
+     * updates buffered audio without changing the output device's level. */
+    if (audio.volume_percent < 100) {
+        for (size_t i = 0; i < grain * channels; ++i)
+            out[i] = (int16_t)(out[i] * audio.volume_percent / 100);
+    }
     return 1;
 }
 

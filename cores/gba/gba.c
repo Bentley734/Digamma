@@ -189,6 +189,28 @@ static struct digamma_battery battery_gba(void)
                 : (struct digamma_battery){0};
 }
 
+/* A snapshot can precede the first frame's deferred RTC initialization. */
+static size_t gba_state_size(void)
+{
+    return core ? core->stateSize(core) + 1 : 0;
+}
+
+static int gba_state_write(void *data, size_t size)
+{
+    if (!core->saveState(core, data)) return -1;
+    ((uint8_t *)data)[size - 1] = rtc_pending;
+    return 0;
+}
+
+static int gba_state_read(const void *data, size_t size)
+{
+    if (!core->loadState(core, data)) return -1;
+    rtc_pending = ((const uint8_t *)data)[size - 1] != 0;
+    blip_clear(core->getAudioChannel(core, 0));
+    blip_clear(core->getAudioChannel(core, 1));
+    return 0;
+}
+
 const struct digamma_core digamma_gba_core = {
     .load = load_gba,
     .frame = frame_gba,
@@ -198,4 +220,5 @@ const struct digamma_core digamma_gba_core = {
     .close = close_gba,
     .set_audio = set_gba_audio,
     .frame_with_video = frame_gba_with_video,
+    .state_size = gba_state_size, .state_write = gba_state_write, .state_read = gba_state_read,
 };

@@ -1,0 +1,297 @@
+"""Build and inspect both compat17 layouts, including boot and page transitions."""
+
+import argparse
+import json
+import operator
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fruitbasket", type=Path, default=ROOT / "vendor/fruitbasket_compat17",
+                        help="Use a full compat17 checkout to check host.c as well")
+    sdk = parser.parse_args().fruitbasket.resolve()
+    sys.path.insert(0, str(sdk / "sdk/layout"))
+    from phonekit import picture, ui
+    from phonekit.app import _binding_limit, _unique_focusables
+    from phonekit.game import find, kid, kids, named, text
+    from phonekit.rbftree import parse
+
+    def attribute(node, name, default=None):
+        for item in node[3]:
+            if item[0] != "A" or item[1] != name:
+                continue
+            kind, data = item[2:]
+            if kind == 0x10:
+                return struct.unpack("<q", data)[0]
+            if kind == 0x40:
+                return struct.unpack("<d", data)[0]
+            if kind == 0x60:
+                return data[2:].decode("ascii")
+            return kind == 0x20
+        return default
+
+    def values(node, prop):
+        return [text(item) for item in find([node], lambda item: item[1] == prop)]
+
+    def caption(parent, name, slot):
+        assert values(named([parent], name), "Path") == ["RawText", ui.TEXT(slot)], name
+
+    def geometry(node):
+        params = kid(node, "LayoutParams")
+        return tuple(attribute(params, key, 0) for key in ("leftMargin", "topMargin", "width", "height"))
+
+    def texture(node):
+        return text(kid(node, "TiledTextureId"))
+
+    def visible(node, state):
+        name = text(kid(node, "Name"))
+        shown = attribute(node, "Visible", True)
+        alpha = attribute(node, "Alpha", 100)
+        for bindings in kids(node, "BindingSet"):
+            for link in kids(kid(bindings, "LinkRequests"), "Item"):
+                prop = text(kid(kid(link, "MemberPath"), "Path"))
+                path = text(kid(kid(link, "BindingSetup"), "Path"))
+                if path not in state:
+                    continue
+                convert = kids(link, "Converter")
+                if not convert:
+                    continue
+                value = state[path]
+                if prop == "Visible":
+                    names = kids(convert[0], "Operator")
+                    comparison = text(names[0]) if names else None
+                    compare = {None: operator.eq, "GREATER_EQUAL": operator.ge,
+                               "LESS_EQUAL": operator.le}[comparison]
+                    shown = compare(value, attribute(kid(convert[0], "TargetValue"), "value"))
+                elif prop == "Alpha":
+                    mapping = {
+                        int(attribute(item, "key")): attribute(item, "value")
+                        for item in kids(kid(convert[0], "Dictionary"), "Item")
+                    }
+                    alpha = mapping.get(value, attribute(convert[0], "Default"))
+        if not shown or not alpha:
+            return set()
+        return {name}.union(*(visible(child, state) for scope in kids(node, "Children")
+                             for child in kids(scope, "Item")))
+
+    def check(target, hd):
+        args = ["--hd"] if hd else []
+        subprocess.run([sys.executable, ROOT / "compat_layout.py", target, *args], check=True,
+                       env={**os.environ, "FRUITBASKET": str(sdk)})
+        _, tree = parse((target / "rbf/screen.rbf").read_bytes())
+        _unique_focusables(tree, 0)
+        counts = _binding_limit(tree)
+        assert max(counts.values()) <= 32
+        manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.4"
+        assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
+        header = (target / "app_gen.h").read_text(encoding="utf-8")
+        assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
+        assert re.findall(r"EV_DIGAMMA_(\w+)", header) == [
+            "REFRESH", "OPTION", "ADJUST", "PREV", "NEXT", "CART0", "CART1", "CART2", "CART3", "CART4"]
+        pictures = (target / "pictures.h").read_text(encoding="ascii")
+        # Check the packed icon itself, including compat17's shared live slot.
+        source_icon = str(ROOT / "icon.png")
+        # Match FruitBasket's visible diameter, even if a source has transparent margins.
+        listing = picture.load_rgba(source_icon, 128, 128, 0.22)
+        tile = picture.load_rgba(source_icon, 256, 256, 0.5)
+        for image in (listing, tile):
+            mid = len(image) // 2
+            assert image[mid, :, 3].min() >= 128 and image[:, mid, 3].min() >= 128
+        assert (target / "icon.bc7").read_bytes() == picture.bc7(listing)
+        launcher = picture.bc7(tile)
+        pixels = re.search(r"PIC0\[65536\] = \{([\d,]+)\};", pictures)
+        assert pixels and bytes(map(int, pixels[1].split(","))) == launcher
+        table = next(line for line in pictures.splitlines() if "APP_PICS[" in line)
+        assert f"APP_PICS[{10 if hd else 5}]" in table
+
+        def widget(name):
+            return named(tree, name)
+
+        # These are the exact BC7 keys and order accepted by compat_icon() in host.c.
+        keys = (0x10a999ef905e45be, 0x0eb2444b75ad2aaf, 0xc06674dea9cc7c2a,
+                0x309204106ebbe89c, 0xe78eb4df0991acaf, 0x63309a7ba302d55c, 0x5f26c8b4736d092b,
+                0x346903df0d1b4ecd, 0x0beea6eb1281e00d, 0xb1575e46d9b76387)
+        host = sdk / "sdk/runtime/host.c"
+        if host.is_file():
+            source = host.read_text(encoding="utf-8")
+            frame = re.search(r"#define\s+DIGAMMA_FRAME_KEY\s+UINT64_C\((0x\w+)\)", source)
+            skins = re.search(r"digamma_skin_keys\[\]\s*=\s*\{([^}]+)\}", source)
+            assert frame and skins
+            assert int(frame[1], 16) == keys[0]
+            host_keys = tuple(int(k, 16) for k in re.findall(r"UINT64_C\((0x\w+)\)", skins[1]))
+            extra = re.search(r"digamma_hd_extra\[\]\s*=\s*\{([^}]+)\}", source)
+            if extra:
+                host_keys += tuple(int(k, 16) for k in re.findall(r"UINT64_C\((0x\w+)\)", extra[1]))
+                assert host_keys == keys[1:]
+            else:
+                assert host_keys in (keys[1:5], keys[1:])
+        tile_names = [f"Shell0_{i}" for i in range(9)] if hd else ["Shell0_0", "Shell0_1", "Shell1_0", "Shell1_1"]
+        for index, name in enumerate(("FitPlain", *tile_names)):
+            key = picture.key(texture(widget(name)))
+            side = 256 if index == 0 else 128
+            assert key == keys[index]
+            assert f"0x{key:016x}ull, {side}, {side}, 0x62, {side**2}, PIC{index}" in table
+            if index and hd:
+                i = index - 1
+                assert f"#define PIC_SHELL{i} {index} " in header
+                assert geometry(widget(name)) == (288 * (i % 3), 672 + 288 * (i // 3), 288, 288)
+                assert not values(kid(widget(name), "SpecializedLayoutParams"), "Stretch")
+                if i < 8:
+                    sp = widget(f"Shell1_{i}")
+                    assert geometry(sp) == (432 * (i % 2), (0, 378, 729, 1107)[i // 2], 432, 432)
+                    assert texture(sp) == texture(widget(name))
+                    assert not values(kid(sp, "SpecializedLayoutParams"), "Stretch")
+            elif index:
+                theme, half = divmod(index - 1, 2)
+                skin = ("POCKET_BLACK", "ATOMIC_PURPLE")[theme]
+                assert f"#define PIC_SKIN_{skin}_{half} {index} " in header
+                tile = widget(name)
+                assert geometry(tile) == (432 * half, 768, 432, 768)
+                assert text(kid(kid(tile, "LayoutParams"), "horizontalAlignment")) == "HALIGN_LEFT"
+                assert text(kid(kid(tile, "LayoutParams"), "verticalAlignment")) == "VALIGN_TOP"
+                assert values(kid(tile, "SpecializedLayoutParams"), "Stretch") == ["FILL"]
+
+        grid, canvas = widget("GRD_Content"), widget("GameplayCanvas")
+        assert kids(kid(grid, "Children"), "Item")[-1] is canvas
+        assert attribute(kid(canvas, "DependencyLayoutParams"), "rowSpan") == 2
+        # The canvas itself must contain no opaque content or global Alpha.
+        assert attribute(canvas, "Visible", True) and not kids(canvas, "BindingSet")
+        assert attribute(canvas, "Alpha") is None
+        assert [text(kid(c, "Name")) for c in kids(kid(canvas, "Children"), "Item")] == [
+            "BackdropPage", "GameplayTextures", "HudPage"]
+        for prefix in ("Backdrop", "Hud"):
+            for suffix in ("Page", "Active"):
+                assert attribute(widget(prefix + suffix), "Visible") is False
+        textures = widget("GameplayTextures")
+        assert attribute(textures, "Visible", True) and attribute(textures, "Alpha") == 0
+        for image in kids(kid(textures, "Children"), "Item"):
+            assert attribute(image, "Alpha") == 0 and attribute(image, "Visible", True)
+            assert values(image, "Path") == ["Alpha", ui.INT(2)]
+            assert texture(image)
+        assert visible(canvas, {}) == {"GameplayCanvas"}
+        assert not values(canvas, "HashParameter") and "focusable" not in values(canvas, "Name")
+        assert values(widget("back1"), "HashParameter") == ["PAGE_UP"]
+        assert all(values(widget(f"back{i}"), "HashParameter") == ["PAGE_0"] for i in range(2, 8))
+
+        home, library = widget("SV_Options_P0"), widget("SV_Options_P2")
+        systems = ("Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis")
+        for page in range(8):
+            # A page change and a mode update may arrive in either order.
+            # Include all-zero app fields and a stale, acknowledged skin.
+            for mode in (0, 119, 120, 133, 169, 171, 193):
+                state = {ui.PAGE(): page, ui.INT(0): int(bool(mode)), ui.INT(1): 2 if mode else 0, ui.INT(2): mode}
+                shown = visible(grid, state)
+                assert ("SV_Options_P0" in shown) == (page == 0)
+                assert ("SV_Options_P2" in shown) == (page >= 2)
+                assert ("GameplayBlack" in shown) == ("HudActive" in shown) == (page == 1 and mode >= 120)
+                if page != 1:
+                    assert visible(canvas, state) == {"GameplayCanvas"}
+                    if page == 0:
+                        assert {"LibraryHeading", "SettingsHeading", "System0_P0", "System5_P0"} <= shown
+                    else:
+                        assert {"SystemHeading", "BTN_DIGAMMA_PREV_P2", "BTN_DIGAMMA_NEXT_P2"} <= shown
+            if page >= 2:
+                i = page - 2
+                assert {n for n in shown if n.startswith("SystemTitle")} == {f"SystemTitle{i}"}
+                assert values(widget(f"SystemTitle{i}"), "RawText") == [systems[i]]
+                tile = widget(f"System{i}_P0")
+                assert values(tile, "HashParameter") == [f"PAGE_{page}"]
+                assert values(tile, "RawText") == [systems[i]]
+
+        assert values(home, "HashParameter") == [
+            *(f"PAGE_{i}" for i in range(1, 8)), "DIGAMMA_REFRESH",
+            "DIGAMMA_OPTION", "DIGAMMA_OPTION", "DIGAMMA_ADJUST", "DIGAMMA_ADJUST",
+        ]
+        # Down from Refresh must reach both Settings controls in sequence.
+        rows = kids(kid(widget("SP_Options_P0"), "Children"), "Item")
+        groups = [text(kid(row, "Name")) for row in rows if kids(row, "BehaviorSet")]
+        assert groups[-3:] == ["LibraryActions_P0", "Nav_DIGAMMA_OPTION_P0", "Nav_DIGAMMA_ADJUST_P0"]
+        caption(home, "ResumeTitle", 0)
+        caption(home, "SettingsHelp", 3)
+        caption(home, "LibraryNoticeText", 5)
+        for slot, event in enumerate(("DIGAMMA_OPTION", "DIGAMMA_ADJUST"), 1):
+            button = widget(f"BTN_{event}_P0")
+            caption(button, "SettingValue", slot)
+            # A focusable outside a navigable group can be skipped by the D-pad.
+            group = widget(f"Nav_{event}_P0")
+            assert kids(kid(group, "Children"), "Item") == [button]
+            assert "navigable" in values(kid(group, "BehaviorSet"), "Name")
+            assert not any("WRAPPING_X" in flag for flag in values(group, "Flags"))
+            gate = kid(kid(kid(button, "BindingSet"), "LinkRequests"), "Item")
+            assert values(gate, "Path") == ["BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE()]
+            assert attribute(kid(kid(gate, "Converter"), "TargetValue"), "value") == 0
+            assert "adjust" in values(button, "Name") and "selectable" in values(button, "Name")
+        for flag in (0, 1):
+            shown = visible(home, {ui.PAGE(): 0, ui.INT(0): flag, ui.INT(1): flag})
+            assert ("ResumeGame_P0" in shown) == ("LibraryNotice" in shown) == bool(flag)
+            shown = visible(library, {ui.PAGE(): 2, ui.INT(1): flag})
+            assert ("StartGame_P2" in shown) == bool(flag)
+        caption(library, "CartridgeRange", 5)
+        carts = [f"DIGAMMA_CART{i}" for i in range(5)]
+        assert values(library, "HashParameter") == [
+            "DIGAMMA_PREV", "DIGAMMA_NEXT", "DIGAMMA_REFRESH", *carts, "PAGE_1",
+        ]
+        for i, event in enumerate(carts):
+            caption(widget(f"BTN_{event}_P2"), "CartridgeName", i)
+        for count in range(6):
+            shown = visible(library, {ui.PAGE(): 2, ui.INT(0): count})
+            assert [ev for ev in carts if f"BTN_{ev}_P2" in shown] == carts[:count]
+
+        # Each mode shows the live frame even while waiting for the host's
+        # acknowledgement. Show the shell only after the host has painted it.
+        def layers(mode):
+            names = visible(canvas, {ui.PAGE(): 1, ui.INT(2): mode})
+            return {name for name in names if name.startswith(("Integer", "Fit", "Shell"))}
+
+        assert not layers(0) and not layers(120)
+        waiting = visible(canvas, {ui.PAGE(): 1, ui.INT(0): 1, ui.INT(1): 0, ui.INT(2): 120})
+        assert {"GameplayBlack", "GameplayMessage", "GameplayMessageText"} <= waiting
+        for theme in range(3):
+            sp = hd and theme == 1
+            group, center, fit = ("Themed", 389, 826) if theme < 2 else ("Plain", 768, 856)
+            if sp:
+                group, center, fit = "SP", 328, 656
+            for scale in ((1, 2, 3, 5) if sp else (2, 3, 4, 5)):
+                mode = 121 + 2 * theme + 6 * scale
+                frame = f"Fit{group}" if scale == 5 else f"Integer{group}{scale}"
+                side = fit if scale == 5 else 256 * scale
+                assert geometry(widget(frame)) == (0, center - side // 2, side, side)
+                assert text(kid(kid(widget(frame), "LayoutParams"), "horizontalAlignment")) == "HALIGN_CENTER"
+                assert not values(kid(widget(frame), "SpecializedLayoutParams"), "Stretch")
+                assert picture.key(texture(widget(frame))) == keys[0]
+                assert layers(mode) == {frame} and not layers(mode - 1)
+                tile_count = (8 if sp else 9) if hd else 2
+                expected = {f"Shell{theme}_{i}" for i in range(tile_count)} if theme < 2 else set()
+                assert layers(mode + 36) == expected | {frame}
+        for overlay in (0, 1, 2):
+            for notice in (0, 1):
+                shown = visible(canvas, {ui.PAGE(): 1, ui.INT(0): notice, ui.INT(1): overlay, ui.INT(2): 169})
+                assert ("ControllerOverlay" in shown) == (overlay == 1)
+                assert ("GameTools" in shown) == (overlay == 2)
+                assert ("GameplayMessage" in shown) == bool(notice)
+        for name, slot in (("CartridgeTitle", 0), ("ControlRow1", 3), ("ControlRow2", 4), ("AudioShortcut", 2),
+                           ("ToolsGame", 0), ("ToolValue", 1), ("ToolName", 2), ("ToolActions", 3),
+                           ("ToolNavigation", 4), ("GameplayMessageText", 5)):
+            caption(canvas, name, slot)
+        return header.split("#define PIC_DISPLAY")[0]
+
+    with tempfile.TemporaryDirectory() as output:
+        classic = check(Path(output) / "classic", False)
+        hd = check(Path(output) / "hd", True)
+        assert classic == hd
+    print("Compat17 classic and HD layouts passed boot, registration, navigation, tools and gameplay checks.")
+
+
+if __name__ == "__main__":
+    main()

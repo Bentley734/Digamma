@@ -1,4 +1,4 @@
-"""Build Digamma against the official FruitBasket SDK."""
+"""Build Digamma for upstream FruitBasket, compat17 and compat17 HD in one package."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +19,7 @@ from cores.snes import build as snes
 ROOT = Path(__file__).resolve().parent
 PLATFORM = "x86_64-sie-ps5"
 APP_SOURCES = (
-    "app.c", "audio.c", "emulation.c", "frame.c", "fruitymusic.c", "gb_core.c", "presentation.c",
+    "app.c", "ps5_runtime.c", "ps5_states.c", "ps5_skins.c", "audio.c", "emulation.c", "frame.c", "fruitymusic.c", "gb_core.c", "presentation.c",
     "rom_library.c", "save_file.c", "vendor/binjgb/common.c",
     "vendor/binjgb/emulator.c", "vendor/binjgb/memory.c",
 )
@@ -33,6 +33,8 @@ def build():
     sdk, bin_dir, fruitbasket = (path.resolve() for path in
                                 (paths.sdk, paths.llvm, paths.fruitbasket))
     runtime = fruitbasket / "sdk/runtime"
+    classic = ROOT / "vendor/fruitbasket_compat17"
+    legacy_runtime = classic / "sdk/runtime"
     imports = sdk / "target/lib"
     linker_script = sdk / "ldscripts/elf_x86_64.x"
     suffix = ".exe" if os.name == "nt" else ""
@@ -42,7 +44,8 @@ def build():
                 default=bin_dir / f"clang{suffix}")
     linker = bin_dir / f"ld.lld{suffix}"
     for required in (clang, linker, imports / "crt1.o", linker_script, runtime / "client.c",
-                     runtime / "proto.h", runtime / "install.c", fruitbasket / "sdk/tools/embed.py"):
+                     runtime / "proto.h", runtime / "install.c", legacy_runtime / "client.c",
+                     legacy_runtime / "phone.h", fruitbasket / "sdk/tools/embed.py"):
         if not required.is_file():
             parser.error(f"Missing build dependency {required}")
 
@@ -59,24 +62,83 @@ def build():
         subprocess.run([str(value) for value in command], cwd=ROOT, env=environment, check=True)
 
     run(sys.executable, "layout.py", output)
+    compat = output / "compat"
+    compat_hd = output / "compat_hd"
+
+    def compat_layout(destination, hd=False):
+        destination.mkdir(exist_ok=True)
+        args = [sys.executable, "compat_layout.py", str(destination)]
+        if hd:
+            args.append("--hd")
+        subprocess.run(args, cwd=ROOT, env={**environment, "FRUITBASKET": str(classic)}, check=True)
+        generated = (destination / "app_gen.h").read_text(encoding="utf-8")
+        pictures = (destination / "pictures.h").read_text(encoding="utf-8")
+        expected = 10 if hd else 5
+        if (not re.search(r"^#define PIC_DISPLAY\s+0\b", generated, re.M) or
+                not re.search(rf"^#define APP_NPICS\s+{expected}\b", pictures, re.M)):
+            parser.error(f"Unexpected picture registration in {destination}")
+        return re.findall(r"\bEV_DIGAMMA_\w+\b", generated)
+
+    # Button IDs follow layout order. Translate by generated event name,
+    # keeping page notifications and the adjustable-row flag intact.
+    events = compat_layout(compat)
+    if compat_layout(compat_hd, hd=True) != events:
+        parser.error("Both compat17 layouts must use the same event IDs")
+    if len(set(events)) != len(events) or not 1 <= len(events) <= 32:
+        parser.error("Unexpected compat17 event table")
+    (compat / "actions.h").write_text(
+        "static const int compat_actions[] = { " + ", ".join(events) + " };\n", encoding="ascii")
+    classic_api = (legacy_runtime / "phone.h").read_text(encoding="utf-8")
+    rename = sorted(set(re.findall(r"\bphone_(\w+)\s*\(", classic_api)))
+
+    # Build the two compat17 clients with separate picture tables and SDK
+    # globals. Both deliver the same event IDs to Digamma's compact UI.
+    def compat_client(prefix, layout):
+        options = (
+            "-I", layout, "-I", legacy_runtime,
+            f"-Dmain=digamma_{prefix}_main", "-Dapp_event=classic_event",
+            "-DFB_CLIENT_FAST_TICK=1", "-DFB_DIGAMMA_FRAME_ICON=1", "-DFB_DIGAMMA_SMOOTH=1",
+            "-DFB_DIGAMMA_DEADLINE=1", "-DFB_DIGAMMA_SKIN_FALLBACK=1",
+            *(f"-Dphone_{fn}={prefix}_{fn}" for fn in rename),
+        )
+        if prefix == "hd":
+            options += ("-DFB_DIGAMMA_HD=1",)
+        return legacy_runtime / "client.c", options
+
     flags = (
         clang, "--no-default-config", "-target", PLATFORM, "-isysroot", sdk,
         "-isystem", sdk / "target/include", "-fno-stack-protector", "-fno-plt", "-femulated-tls",
         "-fvisibility-nodllstorageclass=default", "-O2", "-std=gnu11",
-        "-I", ROOT, "-I", output, "-I", runtime,
+        "-I", ROOT,
     )
+    headers = ("-I", output, "-I", runtime)
     app_flags = (
+        "-DDIGAMMA_DUAL",
         "-DPHONE_LIVE_PAGE=1", "-DPHONE_LIVE_PAD=1",
         "-DDIGAMMA_HAVE_GBA", "-DDIGAMMA_HAVE_NES", "-DDIGAMMA_HAVE_SNES", "-DDIGAMMA_HAVE_GENESIS",
     )
-    sources = [(source, ()) for source in (*APP_SOURCES, runtime / "client.c")]
+    sources = [(source, ()) for source in APP_SOURCES]
+    sources.append((runtime / "client.c", ("-Dmain=digamma_modern_main",)))
+    sources.append(compat_client("classic", compat))
+    sources.append(compat_client("hd", compat_hd))
+    # Follow the app SDK's link options when using a release that ships kwrap.mk.
+    sdk_ldflags = []
+    app_rules = fruitbasket / "sdk/kwrap.mk"
+    if app_rules.is_file():
+        rules = app_rules.read_text(encoding="utf-8").replace("\\\n", " ")
+        names = re.search(r"^FB_KWRAP_FNS\s*:=\s*(.+)$", rules, re.M)
+        if not names or not re.fullmatch(r"[\w \t]+", names[1]):
+            parser.error("Unrecognized FruitBasket app link rules")
+        sdk_ldflags = ["--wrap=" + name for name in names[1].split()]
+        sources.append((runtime / "kwrap.c", ()))
     for core in (gba, nes, snes, genesis):
         sources.extend(core.sources())
 
     def compile_source(item):
         index, (source, extra) = item
         object_file = output / f"unit-{index}.o"
-        run(*flags, *app_flags, *extra, "-c", source, "-o", object_file)
+        includes = () if source == legacy_runtime / "client.c" else headers
+        run(*flags, *includes, *app_flags, *extra, "-c", source, "-o", object_file)
         return object_file
 
     with ThreadPoolExecutor(max_workers=min(10, os.cpu_count() or 1)) as workers:
@@ -92,18 +154,23 @@ def build():
             "-L", imports, *libraries, "-lc", "-lSceLibcInternal", "-lSceNet")
 
     executable = output / "app.elf"
-    link(executable, objects, ("-lSceAudioOut", "-lSceSystemService", "-lSceUserService",
+    link(executable, objects, (*sdk_ldflags, "-lSceAudioOut", "-lSceSystemService", "-lSceUserService",
                                "-lkernel_web", "-lpthread"))
     artifact = executable.read_bytes()
     manifest_path = output / "app.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # Only the upstream layout requires extended slots. The compat17
+    # layout and client are selected before any registration with the host.
+    for requirement in manifest["requires"]:
+        if requirement["name"].startswith("FruitBasket "):
+            requirement["name"] = "FruitBasket compat17 or upstream 0.2.5+"
     manifest.update(size=len(artifact), sha256=hashlib.sha256(artifact).hexdigest())
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     run(sys.executable, fruitbasket / "sdk/tools/embed.py", "--installer", output / "install_gen.h",
         f"APP_ELF={executable}", f"APP_JSON={manifest_path}", f"APP_ICON={output / 'icon.bc7'}")
     installer_obj = output / "installer.o"
-    run(*flags, "-c", runtime / "install.c", "-o", installer_obj)
+    run(*flags, *headers, "-c", runtime / "install.c", "-o", installer_obj)
     installer = output / "install-digamma.elf"
     link(installer, (installer_obj,), ("-lkernel_sys",))
     for path in (executable, installer):

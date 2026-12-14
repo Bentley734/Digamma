@@ -4,7 +4,11 @@
 #include "controls_input.h"
 #include "phone.h"
 #include "presentation.h"
+#include "ps5_art.h"
+#include "ps5_skins.h"
+#include "ps5_states.h"
 #include "proto.h"
+#include "ps5_runtime.h"
 #include "rom_library.h"
 #include "save_file.h"
 
@@ -17,19 +21,29 @@
 #endif
 
 enum { HOME, PLAY, FIRST_LIBRARY, SETTINGS = FIRST_LIBRARY + DIGAMMA_SECTION_COUNT, PAGE_COUNT, ROWS = 5 };
-enum { HELP_SLOT = 6 };
-enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, PREF_COUNT };
+#define FIXED_SKINS (digamma_classic && !digamma_hd)
+#define HELP_SLOT (digamma_classic ? 1 : 6)
+enum { TOOL_VOLUME = 4, TOOL_SPEED, TOOLS, VOLUME_STEPS = 20 };
+enum { PANEL, CLAMSHELL, PLAIN };
+enum { BUILTINS = sizeof skin_names / sizeof *skin_names, STYLES = sizeof wallpapers / sizeof *wallpapers };
+static const char *const styles[] = {"iPhone", "iPhone Dark", "Liquid Glass", "Liquid Glass Dark",
+                                    "Golden Hour", "Vice Pink", "Golden Hour Dark", "Vice Pink Dark"};
+_Static_assert(STYLES == sizeof styles / sizeof *styles && BUILTINS == 17, "PS5 artwork order");
+enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, AUDIO_ROUTE, STYLE, SPEED, VOLUME, PREF_COUNT };
 static const struct {
     int action;
     const char *file;
     unsigned choices;
 } preferences[PREF_COUNT] = {
-    [THEME] = {EV_DIGAMMA_THEME, "theme", DIGAMMA_THEME_COUNT},
+    [THEME] = {EV_DIGAMMA_THEME, "theme", BUILTINS},
     [SCALE] = {EV_DIGAMMA_SCALING, "scale", 2},
     [VIDEO] = {EV_DIGAMMA_OUTPUT, "output", 2},
-    [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 2},
+    [BUTTONS] = {EV_DIGAMMA_BUTTONS, "buttons", 4},
     [MUTE] = {EV_DIGAMMA_AUDIO, "mute", 2},
     [AUDIO_ROUTE] = {EV_DIGAMMA_AUDIO_ROUTE, "audio-output", 2},
+    [STYLE] = {EV_DIGAMMA_STYLE, "menu-style", STYLES},
+    [SPEED] = {EV_DIGAMMA_SPEED, "speed", 3},
+    [VOLUME] = {EV_DIGAMMA_VOLUME, "volume", VOLUME_STEPS + 1},
 };
 static const int row_events[ROWS] = {
     EV_DIGAMMA_CART0, EV_DIGAMMA_CART1, EV_DIGAMMA_CART2, EV_DIGAMMA_CART3, EV_DIGAMMA_CART4,
@@ -37,14 +51,21 @@ static const int row_events[ROWS] = {
 static const char *const system_titles[DIGAMMA_SECTION_COUNT] = {
     "Game Boy", "Game Boy Color", "Game Boy Advance", "NES", "Super Nintendo", "Sega Genesis",
 };
-static const char *const setting_labels[PREF_COUNT][DIGAMMA_THEME_COUNT] = {
-    [THEME] = {"Theme · Pocket Black", "Theme · Atomic Purple", "Theme · Plain"},
+static const char *const setting_labels[PREF_COUNT][4] = {
     [SCALE] = {"Scale · Integer", "Scale · Fit"},
     [VIDEO] = {"Video · 30 FPS", "Video · Native"},
-    [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle"},
+    [BUTTONS] = {"Buttons · Standard", "Buttons · Square/Triangle",
+                 "Buttons · L1/R1 shoulders", "Buttons · L1/R1 + Square/Triangle"},
     [MUTE] = {"Game audio · On", "Game audio · Muted"},
     [AUDIO_ROUTE] = {"Output · PS5", "Output · FruityMusic"},
 };
+
+/* The compat17 layout fits the settings picker on the library page. */
+static const enum preference compat_options[] = {
+    THEME, SCALE, VIDEO, BUTTONS, SPEED, VOLUME, MUTE, AUDIO_ROUTE,
+};
+enum { COMPAT_OPTIONS = sizeof compat_options / sizeof *compat_options };
+static int compat_option;
 
 struct shelf {
     size_t items[DIGAMMA_ROM_LIMIT], count, first;
@@ -57,16 +78,23 @@ static struct {
     char rom_dir[DIGAMMA_PATH_CAP], save_dir[DIGAMMA_PATH_CAP];
     char loaded[DIGAMMA_ROM_KEY_MAX + 1], notice[160];
     unsigned settings[PREF_COUNT];
+    char recent[DIGAMMA_ROM_KEY_MAX + 1], custom[256];
+    double next_scan;
+    int shape;
     int page;
 } phone;
 
 static struct {
     enum digamma_system system;
     struct digamma_l1_input help;
+    struct digamma_l3_input l3;
     double next_core, next_send, next_save, next_audio_log, video_credit;
     unsigned capture_steps, scale;
     uint16_t edges;
-    int armed, running, audio_requested, picture_shown, skin_shown, suppress_start;
+    int armed, running, audio_requested, picture_shown, skin_shown, suppress_r1;
+    int tools, tool, confirm, fast, wait_release, r3, dirty;
+    int circle_back, back_page, exiting;
+    double r3_down, repeat, next_resume, return_after, no_pad_since, hint_end;
     const char *audio_status;
     uint8_t pixels[DIGAMMA_FRAME_BYTES];
 } play = {.scale = 3};
@@ -91,17 +119,14 @@ static void set_notice(const char *message)
 {
     snprintf(phone.notice, sizeof phone.notice, "%s", message);
     phone_text(5, message[0] ? phone.notice : " ");
-    phone_int(4, message[0] != 0);
+    if (!digamma_classic || phone.page == HOME || phone.page == PLAY)
+        phone_int(digamma_classic ? 0 : 4, message[0] != 0);
 }
 
-static void show_name(int field, const char *name, int selected)
+static void show_name(int field, const char *name, const char *prefix)
 {
-    char title[DIGAMMA_ROM_NAME_MAX + 3];
-    size_t len = 0;
-    if (selected) {
-        title[len++] = '>';
-        title[len++] = ' ';
-    }
+    char title[DIGAMMA_ROM_NAME_MAX + 32];
+    size_t len = (size_t)snprintf(title, sizeof title, "%s", prefix);
     for (const unsigned char *ch = (const unsigned char *)digamma_rom_basename(name); *ch && len + 1 < sizeof title; ++ch) {
         if (*ch >= 32 && *ch != 127 && *ch != '~') title[len++] = (char)*ch;
     }
@@ -111,6 +136,9 @@ static void show_name(int field, const char *name, int selected)
 
 static void scan_roms(void)
 {
+    char last[DIGAMMA_ROM_KEY_MAX+1] = {0};
+    phone.recent[0] = 0;
+    if (ps5_state_recent(phone_dir(), last, sizeof last)) last[0] = 0;
     int error = !phone.rom_dir[0] || digamma_rom_scan(&phone.library, phone.rom_dir);
     if (error) phone.library = (struct digamma_rom_library){0};
     for (size_t j = 0; j < DIGAMMA_SECTION_COUNT; ++j) phone.shelves[j].count = 0;
@@ -119,6 +147,7 @@ static void scan_roms(void)
         if (section < DIGAMMA_SECTION_COUNT) {
             struct shelf *shelf = &phone.shelves[section];
             shelf->items[shelf->count++] = i;
+            if (!strcmp(phone.library.names[i], last)) strcpy(phone.recent, last);
         }
     }
     for (size_t j = 0; j < DIGAMMA_SECTION_COUNT; ++j) {
@@ -136,26 +165,145 @@ static void scan_roms(void)
 
 static void update_layout(void)
 {
-    unsigned mode = 72 + 6 * phone.settings[VIDEO] + 2 * phone.settings[THEME] + play.picture_shown
-                    + 12 * (play.scale - 2) + 36 * play.skin_shown + 72 * phone.settings[SCALE];
+    if (digamma_classic) {
+        /* 120 is the loading HUD. No backdrop is allowed on library pages.
+         * HD uses a layout ID, so all skin names share three geometries. */
+        unsigned scale = phone.settings[SCALE] ? 5 : play.scale;
+        unsigned layout = digamma_hd ? (unsigned)phone.shape : phone.settings[THEME];
+        unsigned mode = 121 + 2 * layout + 6 * scale + 36 * play.skin_shown;
+        phone_int(2, play.picture_shown ? (int32_t)mode : 120);
+        return;
+    }
+    unsigned mode = play.skin_shown ? 100 + 10*phone.shape : 0;
+    if (play.picture_shown) mode += phone.settings[SCALE] ? 5 : play.scale;
     phone_int(2, (int32_t)mode);
 }
 
+static void show_compat_option(void);
+
 static void show_shelves(void)
 {
+    const char *resume = phone.loaded[0] ? phone.loaded : phone.recent;
+    if (digamma_classic) {
+        phone_int(0, phone.notice[0] != 0);
+        phone_int(1, *resume != 0);
+        if (*resume) show_name(0, resume, "Quick Resume · ");
+        show_compat_option();
+        return;
+    }
     for (int i = 0; i < DIGAMMA_SECTION_COUNT; ++i) {
         char count[16];
         snprintf(count, sizeof count, "%zu", phone.shelves[i].count + phone.library.omitted_by_section[i]);
         phone_text(i == DIGAMMA_SECTION_GENESIS ? 6 : i, count);
     }
-    phone_int(1, phone.loaded[0] != '\0');
+    if (*resume) show_name(7, resume, "Quick Resume · ");
+    phone_int(1, *resume != 0);
+}
+
+static unsigned volume(void)
+{
+    return phone.settings[MUTE] ? 0 : 5 * phone.settings[VOLUME];
+}
+
+static unsigned speed(void) { return 2u << phone.settings[SPEED]; }
+
+static void show_compat_option(void)
+{
+    static const char *const labels[PREF_COUNT] = {
+        [THEME] = "Game skin", [SCALE] = "Scale", [VIDEO] = "Video",
+        [BUTTONS] = "Buttons", [SPEED] = "Fast-forward", [VOLUME] = "Volume",
+        [MUTE] = "Game audio", [AUDIO_ROUTE] = "Audio output",
+    };
+    enum preference option = compat_options[compat_option];
+    char text[96];
+    snprintf(text, sizeof text, "%d / %d     %s", compat_option + 1, COMPAT_OPTIONS, labels[option]);
+    phone_text(1, text);
+    unsigned value = phone.settings[option];
+    if (option == THEME) phone_text(2, value < BUILTINS ? skin_names[value] : ps5_skin_name(value - BUILTINS));
+    else if (option == SPEED || option == VOLUME) {
+        if (option == SPEED) snprintf(text, sizeof text, "%ux", speed());
+        else snprintf(text, sizeof text, "%u%%", volume());
+        phone_text(2, text);
+    } else {
+        const char *label = setting_labels[option][value];
+        const char *separator = strstr(label, " · ");
+        phone_text(2, separator ? separator + strlen(" · ") : label);
+    }
+    snprintf(text, sizeof text, "Left / right   Choose a setting, then its value~n~Hold %s in a game for controls and tools",
+             phone.settings[BUTTONS] & 2 ? "L2" : "L1");
+    phone_text(3, text);
+}
+
+static void set_wallpaper(void)
+{
+    phone_picture(PIC_WALLPAPER, wallpapers[phone.settings[STYLE]], sizeof wallpapers[0]);
+}
+
+static int apply_skin(void)
+{
+    _Static_assert(PIC_SHELL8 - PIC_SHELL0 + 1 == PS5_SKIN_TILES &&
+                   sizeof shells[0] == PS5_SKIN_TILES * 16384, "PS5 skin layout");
+    static uint8_t custom[PS5_SKIN_TILES][16384];
+    unsigned i = phone.settings[THEME];
+    const uint8_t (*tiles)[16384] = shells[0];
+    int valid = 1;
+    if (FIXED_SKINS) {
+        phone.shape = i == 2 ? PLAIN : PANEL;
+        return 1;  /* Two baked tile pairs and Plain. */
+    }
+    phone.shape = PANEL;
+    if (i < BUILTINS) {
+        tiles = shells[i];
+        phone.shape = i == 7 ? CLAMSHELL : i == 2 ? PLAIN : PANEL;
+    } else {
+        int shape = ps5_skin_decode(i - BUILTINS, custom);
+        if (shape < 0) {
+            valid = 0;
+            set_notice("Cannot display this PNG. Using Pocket Black.");
+        } else {
+            tiles = custom;
+            phone.shape = shape;
+        }
+    }
+    for (int tile = 0; tile < PS5_SKIN_TILES; ++tile) {
+        if (phone_picture(PIC_SHELL0 + tile, tiles[tile], 16384)) {
+            set_notice("Skin unavailable. Gameplay is still available.");
+            return 0;
+        }
+    }
+    return valid;
+}
+
+static int refresh_skins(int force)
+{
+    if (!ps5_skins_scan() && !force) return 0;
+    if (phone.custom[0]) {
+        int i = ps5_skin_find(phone.custom);
+        phone.settings[THEME] = i < 0 ? 0 : BUILTINS + i;
+    } else if (phone.settings[THEME] >= BUILTINS) phone.settings[THEME] = 0;
+    apply_skin();
+    return 1;
 }
 
 static void show_settings(void)
 {
-    for (int i = 0; i < AUDIO_ROUTE; ++i)
-        phone_text(i, setting_labels[i][phone.settings[i]]);
+    char text[320];
+    unsigned i = phone.settings[THEME];
+    const char *name = i < BUILTINS ? skin_names[i] : ps5_skin_name(i - BUILTINS);
+    snprintf(text, sizeof text, "Game skin · %s", name);
+    phone_text(0, text);
+    for (int k = SCALE; k <= MUTE; ++k)
+        phone_text(k, setting_labels[k][phone.settings[k]]);
     phone_text(6, setting_labels[AUDIO_ROUTE][phone.settings[AUDIO_ROUTE]]);
+    snprintf(text, sizeof text, "Menu style · %s", styles[phone.settings[STYLE]]);
+    phone_text(7, text);
+    snprintf(text, sizeof text, "Fast-forward · %ux", speed());
+    phone_text(8, text);
+    snprintf(text, sizeof text, "%u%%", volume());
+    phone_text(9, text);
+    phone_int(1, 100);
+    phone_int(2, phone.shape == PLAIN ? 0 : phone.shape == CLAMSHELL ? 2 : 1);
+    phone_int(5, volume());
 }
 
 static void show_cartridges(void)
@@ -165,11 +313,11 @@ static void show_cartridges(void)
     if (rows > ROWS) rows = ROWS;
     for (size_t i = 0; i < ROWS; ++i) {
         const char *name = i < rows ? phone.library.names[shelf->items[shelf->first + i]] : "";
-        show_name((int)i, name, name[0] && !strcmp(name, shelf->selected));
+        show_name((int)i, name, name[0] && !strcmp(name, shelf->selected) ? "> " : "");
     }
     phone_int(0, (int32_t)rows);
     phone_int(1, shelf->selected[0] != '\0');
-    phone_text(7, system_titles[phone.section]);
+    if (!digamma_classic) phone_text(7, system_titles[phone.section]);
     if (phone.notice[0]) return;
 
     char text[96];
@@ -184,7 +332,7 @@ static void show_cartridges(void)
 
 static void update_audio(void)
 {
-    int wanted = play.running && !phone.settings[MUTE];
+    int wanted = play.running && !play.tools && !play.fast && !play.exiting && volume();
     if (wanted == play.audio_requested) return;
     play.audio_requested = wanted;
     int result = digamma_audio_active(wanted);
@@ -195,15 +343,69 @@ static void update_audio(void)
     }
 }
 
-static void change_preference(enum preference setting)
+/* Preserve the original one-digit files. A dropped skin is stored by
+ * filename so adding another PNG cannot move the selection. */
+static const char *preference_file(enum preference option)
 {
-    phone.settings[setting] = (phone.settings[setting] + 1) % preferences[setting].choices;
-    uint8_t value = '0' + phone.settings[setting];
-    char path[DIGAMMA_PATH_CAP];
-    if (!make_path(path, phone_dir(), preferences[setting].file) || digamma_replace_save(path, &value, 1))
-        set_notice("Could not write the preference");
-    else
-        set_notice("");
+    return FIXED_SKINS && option == THEME ? "compat17-theme" : preferences[option].file;
+}
+
+static int store(enum preference option)
+{
+    char path[DIGAMMA_PATH_CAP], value[264];
+    if (!make_path(path, phone_dir(), preference_file(option))) return -1;
+    int n = option == THEME && phone.custom[0]
+        ? snprintf(value, sizeof value, "png:%s", phone.custom)
+        : snprintf(value, sizeof value, "%u", phone.settings[option]);
+    return digamma_replace_save(path, (const uint8_t *)value, (size_t)n);
+}
+
+static void read_preference(enum preference option)
+{
+    char path[DIGAMMA_PATH_CAP], value[264];
+    if (!make_path(path, phone_dir(), preference_file(option))) return;
+    FILE *file = fopen(path, "rb");
+    if (!file) return;
+    size_t n = fread(value, 1, sizeof value, file);
+    int ok = n > 0 && n < sizeof value && !ferror(file);
+    fclose(file);
+    if (!ok) return;
+    value[n] = 0;
+    if (!FIXED_SKINS && option == THEME && n > 4 && n - 4 < sizeof phone.custom && !strncmp(value, "png:", 4)) {
+        strcpy(phone.custom, value + 4);
+        return;
+    }
+    if (n > 2 || strspn(value, "0123456789") != n) return;
+    unsigned index = (unsigned)atoi(value);
+    if (FIXED_SKINS && option == THEME && index >= 3) return;
+    if (index < preferences[option].choices && (option != VOLUME || index)) phone.settings[option] = index;
+}
+
+static void change_preference(enum preference setting, int step)
+{
+    int failed = 0;
+    set_notice("");
+    if (setting == VOLUME) {
+        int level = (int)(volume()/5) + step;
+        if (level > VOLUME_STEPS) level = VOLUME_STEPS;
+        if (level > 0) phone.settings[VOLUME] = level;
+        phone.settings[MUTE] = level <= 0;
+        failed = store(MUTE);
+    } else {
+        int count = preferences[setting].choices;
+        if (setting == THEME) count = FIXED_SKINS ? 3 : count + ps5_skins_count();
+        int i = ((int)phone.settings[setting] + count + step) % count;
+        phone.settings[setting] = i;
+        if (setting == THEME) {
+            /* Keep the cursor on a bad PNG so either arrow can move past it.
+             * Only persist a selection that actually decoded. */
+            if (!apply_skin()) return;
+            strcpy(phone.custom, i < BUILTINS ? "" : ps5_skin_name(i - BUILTINS));
+        }
+    }
+    if (setting == STYLE) set_wallpaper();
+    if (setting == MUTE || setting == VOLUME) digamma_audio_volume(volume());
+    if (store(setting) || failed) set_notice("Could not write the preference");
     if (setting == AUDIO_ROUTE && digamma_audio_set_fruitymusic(phone.settings[AUDIO_ROUTE]))
         set_notice("Could not start the FruityMusic source on port 9136");
     update_audio();
@@ -211,31 +413,45 @@ static void change_preference(enum preference setting)
 
 static void show_mute_hint(void)
 {
-    phone_text(2, phone.settings[MUTE] ? "L1 + R1   Unmute audio" : "L1 + R1   Mute audio");
+    char text[100];
+    if (digamma_classic) {
+        snprintf(text, sizeof text, "R1   %s     Triangle   Tools or hold for speed",
+                 phone.settings[MUTE] ? "Unmute" : "Mute");
+        phone_text(2, text);
+        return;
+    }
+    snprintf(text, sizeof text, "%s   %s   /   R3   Game tools", phone.settings[BUTTONS] & 2 ? "L2 + R1" : "L1 + R1",
+             phone.settings[MUTE] ? "Unmute" : "Mute");
+    phone_text(2, text);
 }
 
 static void show_controls(void)
 {
-    const char *face = phone.settings[BUTTONS] ? "Square A   Triangle B" : "Cross A   Square B";
-    const char *extra = "";
-    switch (play.system) {
-    case DIGAMMA_GBA: extra = "~n~L2 / R2   L / R"; break;
-    case DIGAMMA_SNES:
-        extra = phone.settings[BUTTONS] ? "~n~Cross / L3   X / Y" : "~n~Triangle / L3   X / Y";
-        break;
-    case DIGAMMA_GENESIS:
-        extra = phone.settings[BUTTONS] ? "~n~Cross C   L2 / R2 / L3 X / Y / Z" :
-                                          "~n~Triangle C   L2 / R2 / L3 X / Y / Z";
-        break;
-    default: break;
+    int alt = phone.settings[BUTTONS] & 1, direct = phone.settings[BUTTONS] & 2;
+    const char *select = direct ? "L2" : "L1";
+    char extra[64] = "D-pad   Move";
+    if (play.system == DIGAMMA_SNES || play.system == DIGAMMA_GENESIS)
+        snprintf(extra, sizeof extra, "%s / %s+L3   %s", alt ? "Cross" : "Triangle", select,
+                 play.system == DIGAMMA_SNES ? "X / Y" : "C / Z");
+    char text[160];
+    if (digamma_classic) {
+        snprintf(text, sizeof text, "%s~n~%s", alt ? "Square A   Triangle B" : "Cross A   Square B", extra);
+        phone_text(3, text);
+        const char *shoulders = play.system == DIGAMMA_GENESIS ? (direct ? "L1 / R1   X / Y" : "L2 / L3   X / Y") :
+            play.system == DIGAMMA_GBA || play.system == DIGAMMA_SNES ? (direct ? "L1 / R1   L / R" : "L2 / L3   L / R") : "";
+        snprintf(text, sizeof text, "Tap %s %s    %s Start    Circle Back~n~%s", select,
+                 play.system == DIGAMMA_GENESIS ? "Mode" : "Select", direct ? "L3" : "R1", shoulders);
+        phone_text(4, text);
+        show_mute_hint();
+        return;
     }
-    char text[128];
-    snprintf(text, sizeof text, "D-pad   Move~n~%s%s", face, extra);
+    snprintf(text, sizeof text, "%s~n~%s   /   Hold R3   Fast-forward", alt ? "Square A   Triangle B" : "Cross A   Square B", extra);
     phone_text(3, text);
-    const char *back = play.system == DIGAMMA_SNES ? "L2 / R2   L / R~n~R1 Start   Circle Back" :
-                       "R1 Start   Circle Back";
-    snprintf(text, sizeof text, "Tap L1   %s~n~%s",
-             play.system == DIGAMMA_GENESIS ? "Mode" : "Select", back);
+    snprintf(text, sizeof text, "Tap %s %s    %s Start    Circle %s~n~%s",
+             select, play.system == DIGAMMA_GENESIS ? "Mode" : "Select", direct ? "L3" : "R1",
+             play.circle_back ? "Back" : "B", play.system == DIGAMMA_GENESIS ? (direct ? "L1 / R1   X / Y" : "L2 / L3   X / Y") :
+             play.system == DIGAMMA_GBA || play.system == DIGAMMA_SNES ?
+             (direct ? "L1 / R1   L / R" : "L2 / L3   L / R") : "L3 + R3   Switch Circle");
     phone_text(4, text);
     show_mute_hint();
 }
@@ -251,18 +467,33 @@ static void save_battery(void)
 static void reset_controls(void)
 {
     play.help = (struct digamma_l1_input){0};
+    play.l3 = (struct digamma_l3_input){0};
     play.edges = 0;
-    play.suppress_start = 0;
+    play.suppress_r1 = 0;
     phone_int(HELP_SLOT, 0);
+}
+
+static void checkpoint(void)
+{
+    if (!play.dirty || !ps5_state_available()) return;
+    if (ps5_state_save(0)) {
+        set_notice(ps5_state_error());
+        phone_log("Quick Resume: %s", ps5_state_error());
+    } else {
+        strcpy(phone.recent, phone.loaded);
+        play.dirty = 0;
+    }
 }
 
 static void suspend_play(void)
 {
     int was_running = play.running;
-    play.running = 0;
+    play.running = play.tools = play.fast = play.r3 = play.wait_release = play.confirm = 0;
+    play.hint_end = play.no_pad_since = 0;
     update_audio();
     reset_controls();
     if (!was_running) return;
+    checkpoint();
     digamma_present_reset();
     phone_picture(PIC_DISPLAY, NULL, 0);
     play.picture_shown = play.skin_shown = 0;
@@ -282,7 +513,10 @@ static int open_cartridge(const char *key)
     if (!result) {
         snprintf(phone.loaded, sizeof phone.loaded, "%s", key);
         play.system = digamma_rom_system(key);
+        play.dirty = 0;
+        if (ps5_state_open(phone_dir(), key, rom)) phone_log("Save states: %s", ps5_state_error());
     } else if (!digamma_pixels().rgba) {
+        ps5_state_close();
         phone.loaded[0] = '\0';
     }
     return result;
@@ -291,29 +525,47 @@ static int open_cartridge(const char *key)
 static void enter_page(int next)
 {
     int previous = phone.page;
+    if (previous != PLAY || play.armed) set_notice("");
     if (previous == PLAY) suspend_play();
     play.armed = 0;
     phone.page = next;
-    set_notice("");
+    if (digamma_classic) {
+        phone_log("Compat17 page %d -> %d", previous, next);
+        if (next == PLAY) phone_int(0, 0);
+        else phone_int(2, 0);
+    }
     if (next == HOME) {
         show_shelves();
     } else if (next == SETTINGS) {
+        refresh_skins(1);
         show_settings();
     } else if (next == PLAY) {
-        const char *key = previous == HOME || previous == PLAY ? phone.loaded : phone.shelves[phone.section].selected;
+        if (previous != PLAY) play.back_page = previous;
+        play.circle_back = play.exiting = 0;
+        play.no_pad_since = play.hint_end = play.return_after = 0;
+        int resume = previous == HOME && !phone.loaded[0] && phone.recent[0];
+        const char *key = resume ? phone.recent : previous == HOME || previous == PLAY ?
+                          phone.loaded : phone.shelves[phone.section].selected;
         reset_controls();
         play.scale = 3;
         play.picture_shown = play.skin_shown = 0;
         update_layout();
         int result = open_cartridge(key);
-        show_name(0, key, 0);
+        show_name(0, key, "");
         if (result) {
             const char *error = digamma_load_message(digamma_rom_system(key), result);
             phone_log("Cartridge load failed: %s", error);
             set_notice(error);
+        } else if (resume && (!ps5_state_available() || ps5_state_load(0))) {
+            set_notice(ps5_state_error());
+            phone_log("Quick Resume: %s", ps5_state_error());
+            ps5_state_close();
+            digamma_close();
+            phone.loaded[0] = 0;
         } else {
             phone.section = digamma_rom_section(key);
             play.armed = 1;
+            if (digamma_classic) set_notice("Starting game...    Circle   Back");
             show_controls();
             phone_log("Cartridge ready");
         }
@@ -323,35 +575,223 @@ static void enter_page(int next)
     }
 }
 
-static int pad_ready(uint16_t *held, uint16_t *edges)
+static void show_compat_tools(const char *message)
 {
-    uint16_t buttons = 0, newly_pressed = 0;
-    int fresh = phone_pad_state(&buttons, &newly_pressed);
-    *held = fresh ? digamma_from_phone_pad(buttons) : 0;
-    *edges = fresh ? digamma_from_phone_pad(newly_pressed) : 0;
-    return fresh && (play.running || buttons == 0);
+    char label[64], value[40];
+    const char *hint;
+    if (play.tool == TOOL_VOLUME) {
+        strcpy(label, "Volume");
+        snprintf(value, sizeof value, "%u%%", volume());
+        hint = "Left / right   Adjust volume~n~Cross   Mute or unmute";
+    } else if (play.tool == TOOL_SPEED) {
+        strcpy(label, "Fast-forward");
+        snprintf(value, sizeof value, "%ux", speed());
+        hint = "Left / right   Change speed";
+    } else {
+        if (play.tool) snprintf(label, sizeof label, "Save slot %d", play.tool);
+        else strcpy(label, "Quick Resume");
+        if (ps5_state_preview(play.tool, NULL, value, sizeof value))
+            strcpy(value, ps5_state_available() ? "Empty" : "Unavailable");
+        hint = play.tool ? "Square   Save      Cross   Load" : "Cross   Load automatic save";
+    }
+    if (play.confirm) hint = play.confirm == 1 ? "Press Square again to replace this save." :
+                                                "Press Cross again to restore this save.";
+    phone_text(1, value);
+    phone_text(2, label);
+    phone_text(3, message && *message ? message : hint);
+    phone_text(4, play.confirm ? "Triangle   Cancel" : "Up / down   Choose tool~n~Triangle   Resume     Circle   Leave game");
+    phone_int(HELP_SLOT, 2);
+}
+
+/* Upstream has a separate thumbnail slot. */
+static void show_tools(const char *message)
+{
+    if (digamma_classic) {
+        show_compat_tools(message);
+        return;
+    }
+    static uint8_t tile[128*128*4], preview[PS5_STATE_WIDTH*PS5_STATE_HEIGHT*4], packed[16384];
+    char text[96], stamp[20];
+    phone_int(0, play.tool);
+    phone_int(1, 100);
+    phone_int(5, volume());
+    memset(tile, 0, sizeof tile);
+    for (int i = 0; i <= 3; ++i) {
+        int filled = !ps5_state_preview(i, i == play.tool ? preview : NULL, stamp, sizeof stamp);
+        const char *value = filled ? stamp : ps5_state_available() ? "Empty" : "Unavailable";
+        if (i) snprintf(text, sizeof text, "Save slot %d     %s", i, value);
+        else snprintf(text, sizeof text, "Quick Resume     %s", value);
+        phone_text(6+i, text);
+        if (i == play.tool && filled)
+            for (int y = 0; y < PS5_STATE_HEIGHT; ++y)
+                memcpy(tile + 4*((24+y)*128+4), preview + 4*y*PS5_STATE_WIDTH, 4*PS5_STATE_WIDTH);
+    }
+    digamma_encode_tile(tile, packed);
+    phone_picture(PIC_THUMBNAIL, packed, sizeof packed);
+    const char *hint = play.tool == TOOL_VOLUME ? "Left or right adjusts only Digamma. Cross toggles mute." :
+                       play.tool == TOOL_SPEED ? "Hold R3 in a game to speed up. Release to restore audio." :
+                       play.tool == 0 ? "Saved automatically during play and when you leave." :
+                       "Square saves here. Cross loads this slot.";
+    if (play.confirm) hint = play.confirm == 1 ? "Press Square again to replace this save." :
+                                               "Press Cross again to restore this save.";
+    phone_text(1, message && *message ? message : hint);
+    snprintf(text, sizeof text, "Volume     %u%%", volume());
+    phone_text(2, text);
+    snprintf(text, sizeof text, "Fast-forward     %ux", speed());
+    phone_text(3, text);
+    phone_text(4, play.confirm ? "Triangle   Cancel~n~R3   Resume" :
+                "D-pad   Navigate or adjust~n~Triangle or R3   Resume     Circle   Leave game");
+    phone_int(HELP_SLOT, 2);
+}
+
+static void leave_tools(double now)
+{
+    play.tools = play.confirm = 0;
+    play.wait_release = 1;
+    play.next_core = play.next_send = now;
+    play.video_credit = play.capture_steps = 0;
+    reset_controls();
+    show_controls();
+}
+
+static void tool_input(double now, uint16_t held, uint16_t edges)
+{
+    unsigned arrows = held & (PHONE_PAD_LEFT | PHONE_PAD_RIGHT | PHONE_PAD_UP | PHONE_PAD_DOWN);
+    if (edges & arrows) play.repeat = now + .35;
+    else if (arrows && now >= play.repeat) {
+        edges |= arrows;
+        play.repeat = now + .12;
+    }
+    if (!edges) return;
+    if (edges & (PHONE_PAD_R3 | PHONE_PAD_TRIANGLE)) {
+        if (play.confirm && !(edges & PHONE_PAD_R3)) {
+            play.confirm = 0;
+            show_tools(NULL);
+        } else leave_tools(now);
+        return;
+    }
+    int dy = !!(edges & PHONE_PAD_DOWN) - !!(edges & PHONE_PAD_UP);
+    int dx = !!(edges & PHONE_PAD_RIGHT) - !!(edges & PHONE_PAD_LEFT);
+    if (dx || dy) play.confirm = 0;
+    if (dy) {
+        play.tool = (play.tool + TOOLS + dy) % TOOLS;
+        show_tools(NULL);
+        return;
+    }
+    int select = !!(edges & PHONE_PAD_CROSS);
+    if (play.tool >= TOOL_VOLUME) {
+        if (!dx && !select) return;
+        change_preference(play.tool == TOOL_SPEED ? SPEED : dx ? VOLUME : MUTE, dx ? dx : 1);
+        show_tools(phone.notice);
+        return;
+    }
+    int write = !!(edges & PHONE_PAD_SQUARE);
+    if (!write && !select) {
+        if (dx) show_tools(NULL);
+        return;
+    }
+    if (!ps5_state_available()) return show_tools(ps5_state_error());
+    if (write && !play.tool) return show_tools("Use slots 1 to 3 for manual saves.");
+    int exists = ps5_state_exists(play.tool);
+    if (!write && !exists) return show_tools("There is no save in this slot.");
+    int action = write ? 1 : 2;
+    if (exists && action != play.confirm) {
+        play.confirm = action;
+        show_tools(NULL);
+        return;
+    }
+    play.confirm = 0;
+    if (write) {
+        show_tools(ps5_state_save(play.tool) ? ps5_state_error() : "Saved.");
+    } else if (ps5_state_load(play.tool)) {
+        show_tools(ps5_state_error());
+    } else {
+        digamma_present_reset();
+        play.dirty = play.picture_shown = 0;
+        play.next_resume = now + 30;
+        update_layout();
+        leave_tools(now);
+    }
+}
+
+/* Tap R3 for tools, hold it for speed. A held button never opens tools
+ * on release after fast-forward, a controller dropout or a page change. */
+static int handle_r3(double now, uint16_t held, uint16_t edges)
+{
+    if ((edges & PHONE_PAD_R3) && !play.r3) {
+        play.r3 = 1;
+        play.r3_down = now;
+    }
+    if (!play.r3) return 0;
+    if (held & PHONE_PAD_R3) {
+        if (!play.fast && now - play.r3_down >= .28) {
+            char message[40];
+            snprintf(message, sizeof message, "Fast-forward   %ux", speed());
+            set_notice(message);
+            play.fast = 1;
+            update_audio();
+        }
+    } else {
+        play.r3 = 0;
+        if (play.fast) {
+            play.fast = 0;
+            set_notice("");
+            update_audio();
+        } else {
+            play.tools = play.wait_release = 1;
+            play.tool = 1;
+            set_notice("");
+            update_audio();
+            reset_controls();
+            show_tools(NULL);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint16_t mapped(uint16_t pad)
+{
+    uint16_t keys = digamma_from_phone_pad(pad);
+    if (phone.settings[BUTTONS] & 2) {
+        keys &= ~(DIGAMMA_SELECT | DIGAMMA_START | FB_DIGAMMA_L2 | FB_DIGAMMA_R2);
+        if (pad & PHONE_PAD_L2) keys |= DIGAMMA_SELECT;
+        if (pad & PHONE_PAD_L1) keys |= FB_DIGAMMA_L2;
+        if (pad & PHONE_PAD_R1) keys |= FB_DIGAMMA_R2;
+    }
+    return keys;
 }
 
 static void handle_buttons(double now, uint16_t *held, uint16_t *edges)
 {
     int was_help = digamma_help_visible(&play.help);
+    int direct = phone.settings[BUTTONS] & 2;
+    int extra = play.system == DIGAMMA_SNES || play.system == DIGAMMA_GENESIS;
+    digamma_l3_filter(&play.l3, &play.help, now, direct, extra, held, edges);
     digamma_l1_filter(&play.help, now, held, edges);
     int show_help = digamma_help_visible(&play.help);
     if (was_help != show_help) phone_int(HELP_SLOT, show_help);
-    if (show_help && !play.suppress_start && (*edges & DIGAMMA_START)) {
-        change_preference(MUTE);
+    uint16_t r1 = direct ? FB_DIGAMMA_R2 : DIGAMMA_START;
+    if (show_help && !play.suppress_r1 && (*edges & r1)) {
+        change_preference(MUTE, 1);
         show_mute_hint();
-        play.suppress_start = 1;
+        play.suppress_r1 = 1;
     }
-    if (play.suppress_start) {
-        play.suppress_start = !!(*held & DIGAMMA_START);
-        *held &= ~DIGAMMA_START;
-        *edges &= ~DIGAMMA_START;
+    if (play.suppress_r1) {
+        play.suppress_r1 = !!(*held & r1);
+        *held &= ~r1;
+        *edges &= ~r1;
     }
-    if (phone.settings[BUTTONS]) {
+    if (phone.settings[BUTTONS] & 1) {
         *held = digamma_square_triangle(*held);
         *edges = digamma_square_triangle(*edges);
     }
+}
+
+/* The compat17 SDK asks for the next emulation deadline only during play. */
+double app_native_deadline(void)
+{
+    return play.running && !play.tools && !play.wait_release ? play.next_core : 0;
 }
 
 static void run_frame_clock(double now, uint16_t held)
@@ -372,14 +812,24 @@ static void run_frame_clock(double now, uint16_t held)
     const int caught_up = play.next_core > now;
     const int capture = caught_up && (!play.picture_shown || (phone.settings[VIDEO] ?
         play.video_credit + 0.000001 >= 1.0 / 30.0 : play.capture_steps >= 2));
+    /* Keep the phone's presentation cadence independent from guest speed.
+     * Bound work after a stall to avoid starving pad and visibility updates. */
+    if (play.fast) {
+        frames *= speed();
+        if (frames > 8) frames = 8;
+    }
+    play.dirty = 1;
     for (unsigned i = 0; i < frames; ++i) {
         digamma_frame_with_video(held | play.edges, capture && i + 1 == frames);
         play.edges = 0;
     }
     if (!capture) return;
     struct digamma_video video = digamma_pixels();
-    unsigned scale = phone.settings[SCALE] ? play.scale : digamma_video_scale(video, play.system, phone.settings[THEME]);
-    if (digamma_present_submit(video, play.system, phone.settings[SCALE], scale)) return;
+    int sp = phone.shape == CLAMSHELL;
+    int fit = !phone.settings[SCALE] ? PRESENT_INTEGER : sp ? PRESENT_SP_FIT : PRESENT_FIT;
+    unsigned scale = fit ? play.scale : sp ? digamma_sp_scale(video) :
+        digamma_video_scale(video, play.system, phone.shape == PLAIN ? DIGAMMA_THEME_PLAIN : DIGAMMA_THEME_POCKET_BLACK);
+    if (digamma_present_submit(video, play.system, fit, scale)) return;
     play.capture_steps = 0;
     play.video_credit = play.video_credit > 2.0 / 30.0 ? 0 : play.video_credit - 1.0 / 30.0;
     if (play.video_credit < 0) play.video_credit = 0;
@@ -406,42 +856,165 @@ static void present_frame(double now)
 
 void app_tick(double now)
 {
-    if (phone.page != PLAY || !play.armed) return;
-    if (!phone_live_picture_supported() || !(phone_host_caps() & PH_CAP_PAD)) {
-        suspend_play();
-        set_notice("Update to official FruitBasket 0.2.5 or later");
+    if ((phone.page == SETTINGS || (digamma_hd && phone.page == HOME)) && now >= phone.next_scan) {
+        phone.next_scan = now + 1;
+        if (refresh_skins(0)) {
+            if (digamma_hd) show_compat_option();
+            else show_settings();
+        }
+    }
+    if (phone.page != PLAY) return;
+    /* keep_circle leaves Back to the app. Even an unreadable ROM or a host
+     * with no pad feed must have a way out. Keep any error on the caller. */
+    if (!play.armed) {
+        if (digamma_classic) return; /* Native Circle always leaves this page. */
+        if (now >= play.return_after) {
+            phone_page(play.back_page);
+            play.return_after = now + .5;
+        }
         return;
     }
-    if (!phone_live_picture_visible()) {
+    if (digamma_classic && !phone_live_picture_visible()) {
+        if (play.running) {
+            suspend_play();
+            phone_int(2, 0);
+        }
+        return;
+    }
+    if (!phone_live_picture_supported() || !(phone_host_caps() & PH_CAP_PAD)) {
+        suspend_play();
+        set_notice(digamma_classic ? "Compat17 video or controller unavailable. Circle to go back." :
+                                     "Update to official FruitBasket 0.2.5 or later");
+        play.armed = 0;
+        return;
+    }
+    if (!digamma_classic && !phone_live_picture_visible()) {
         suspend_play();
         return;
     }
     uint16_t buttons, edges;
-    int ready = pad_ready(&buttons, &edges);
+    int ready = phone_pad_state(&buttons, &edges);
+    /* Keep GTA's accelerator independent of every Digamma release gate,
+     * including entry, Game tools and the L3 + R3 profile change. */
+    buttons &= ~PHONE_PAD_R2;
+    edges &= ~PHONE_PAD_R2;
+    if (!ready) {
+        buttons = edges = 0;
+        if (!play.no_pad_since) play.no_pad_since = now;
+        if (now - play.no_pad_since > 5) {
+            suspend_play();
+            play.armed = 0;
+            set_notice("Reconnect the controller and try again.");
+            return;
+        }
+    } else play.no_pad_since = 0;
+    if (play.exiting) {
+        /* Release Circle before the menu can consume the same press. */
+        if (ready && !(buttons & PHONE_PAD_CIRCLE)) {
+            suspend_play();
+            play.armed = 0;
+            set_notice("");
+        }
+        return;
+    }
     if (!play.running) {
-        if (!ready) {
+        if (!ready || buttons) {
             set_notice("Release the controller buttons to play");
             return;
         }
         set_notice("");
         edges = 0;
-        play.running = play.skin_shown = 1;
+        play.running = 1;
+        /* A host may restore the Play page without a new page event.
+         * Rebuild any guide rows previously occupied by the tools menu. */
+        show_controls();
+        play.skin_shown = !digamma_classic;
         play.next_core = play.next_send = now;
         play.next_save = now + 5.0;
+        play.next_resume = now + 30;
         play.video_credit = 0;
         play.capture_steps = 0;
         play.audio_status = NULL;
         update_layout();
         update_audio();
     }
+    if (digamma_classic) {
+        int painted = classic_digamma_skin_ready() != 0;
+        if (painted != play.skin_shown) {
+            play.skin_shown = painted;
+            update_layout();
+        }
+    }
+    if (!ready) {
+        if (play.tools) { play.wait_release = 1; return; }
+        if (play.fast) { play.fast = 0; set_notice(""); update_audio(); }
+        play.r3 = 0;
+        reset_controls();
+    }
+    if (play.wait_release) {
+        if (!ready || buttons) return;
+        play.wait_release = 0;
+        edges = 0;
+        play.next_core = play.next_send = now;
+        update_audio();
+    }
+    if (play.hint_end && now >= play.hint_end) {
+        play.hint_end = 0;
+        set_notice("");
+    }
+    if ((play.tools || play.circle_back) && (edges & PHONE_PAD_CIRCLE)) {
+        play.exiting = 1;
+        update_audio();
+        return;
+    }
+    if (play.tools) {
+        tool_input(now, buttons, edges);
+        return;
+    }
+    const uint16_t chord = PHONE_PAD_L3 | PHONE_PAD_R3;
+    if (!digamma_classic && ((buttons | edges) & chord) == chord && (edges & chord)) {
+        play.circle_back = !play.circle_back;
+        play.fast = play.r3 = 0;
+        play.wait_release = 1;
+        reset_controls();
+        show_controls();
+        set_notice(play.circle_back ? "Circle goes back" : "Circle plays B");
+        play.hint_end = now + 1.6;
+        update_audio();
+        return;
+    }
+    /* The compat17 pad has no R3. Only intercept a new Triangle press
+     * in the guide, then keep it latched even if Select comes up first. */
+    if (digamma_classic && (play.r3 || (digamma_help_visible(&play.help) && (edges & PHONE_PAD_TRIANGLE)))) {
+        if (buttons & PHONE_PAD_TRIANGLE) buttons |= PHONE_PAD_R3;
+        if (edges & PHONE_PAD_TRIANGLE) edges |= PHONE_PAD_R3;
+        buttons &= ~PHONE_PAD_TRIANGLE;
+        edges &= ~PHONE_PAD_TRIANGLE;
+    }
+    if (edges & PHONE_PAD_R3) {
+        if (play.hint_end) set_notice("");
+        play.hint_end = 0;
+    }
+    if (handle_r3(now, buttons, edges)) return;
+    /* The alias must survive the alternate A/B layout. */
+    int held_b = buttons & PHONE_PAD_CIRCLE, pressed_b = edges & PHONE_PAD_CIRCLE;
+    buttons = mapped(buttons);
+    edges = mapped(edges);
     if (ready) handle_buttons(now, &buttons, &edges);
-    else reset_controls();
+    if (!play.circle_back) {
+        if (held_b) buttons |= DIGAMMA_B;
+        if (pressed_b) edges |= DIGAMMA_B;
+    }
     play.edges |= edges;
     run_frame_clock(now, buttons);
     present_frame(now);
     if (now >= play.next_save) {
         save_battery();
         play.next_save = now + 5.0;
+    }
+    if (now >= play.next_resume) {
+        checkpoint();
+        play.next_resume = now + 30.0;
     }
     const char *audio_status = digamma_audio_status();
     const int audio_changed = play.audio_status != audio_status;
@@ -460,6 +1033,31 @@ void app_tick(double now)
     }
 }
 
+#ifdef DIGAMMA_DUAL
+enum { EV_DIGAMMA_OPTION = APP_NEVENTS, EV_DIGAMMA_ADJUST };
+#include "compat/actions.h"
+
+void classic_event(int event)
+{
+    if (event >= PHONE_EV_PAGE(0)) {
+        if (event < PHONE_EV_PAGE(SETTINGS)) app_event(event);
+        return;
+    }
+    int left = PHONE_EV_IS_LEFT(event);
+    unsigned id = event & ~PHONE_EV_LEFT;
+    if (id >= sizeof compat_actions / sizeof *compat_actions) return;
+    int action = compat_actions[id];
+    if (action == EV_DIGAMMA_OPTION || action == EV_DIGAMMA_ADJUST) {
+        if (phone.page != HOME) return;
+        int step = left ? -1 : 1;
+        if (action == EV_DIGAMMA_OPTION)
+            compat_option = (compat_option + COMPAT_OPTIONS + step) % COMPAT_OPTIONS;
+        else change_preference(compat_options[compat_option], step);
+        show_compat_option();
+    } else if (!left) app_event(action);
+}
+#endif
+
 void app_event(int event)
 {
     if (event == PHONE_EV_HIDDEN || event == PHONE_EV_GAME) {
@@ -472,9 +1070,11 @@ void app_event(int event)
     }
     if (phone.page == PLAY) return;
     if (phone.page == SETTINGS) {
+        int left = PHONE_EV_IS_LEFT(event);
+        if (left) event &= ~PHONE_EV_LEFT;
         for (size_t i = 0; i < PREF_COUNT; ++i) {
             if (event != preferences[i].action) continue;
-            change_preference((enum preference)i);
+            change_preference((enum preference)i, left ? -1 : 1);
             show_settings();
             return;
         }
@@ -502,6 +1102,7 @@ static void shutdown_app(void)
 {
     suspend_play();
     save_battery();
+    ps5_state_close();
     digamma_close();
     digamma_audio_shutdown();
     digamma_present_shutdown();
@@ -509,21 +1110,28 @@ static void shutdown_app(void)
 
 void app_init(void)
 {
+    phone_log("Digamma %s, phone interface %s", APP_VERSION,
+              digamma_hd ? "compat17 HD" : digamma_classic ? "compat17" : "upstream");
+    if (digamma_classic) phone_int(2, 0);
     if (!make_path(phone.rom_dir, phone_dir(), "roms")) phone.rom_dir[0] = '\0';
     if (!make_path(phone.save_dir, phone_dir(), "saves")) phone.save_dir[0] = '\0';
     mkdir_if_needed(phone.rom_dir);
     mkdir_if_needed(phone.save_dir);
     if (phone.rom_dir[0]) digamma_rom_create_folders(phone.rom_dir);
-    for (size_t i = 0; i < PREF_COUNT; ++i) {
-        char path[DIGAMMA_PATH_CAP];
-        uint8_t value;
-        if (make_path(path, phone_dir(), preferences[i].file) &&
-            !digamma_read_save(path, &value, 1) && value >= '0' &&
-            (unsigned)(value - '0') < preferences[i].choices) phone.settings[i] = value - '0';
+    phone.settings[VOLUME] = VOLUME_STEPS;
+    for (size_t i = 0; i < PREF_COUNT; ++i) read_preference((enum preference)i);
+    digamma_audio_volume(volume());
+    if (FIXED_SKINS) apply_skin();
+    else {
+        ps5_skins_init(phone_dir());
+        refresh_skins(1);
+        if (!digamma_classic) set_wallpaper();
     }
     atexit(shutdown_app);
     scan_roms();
     if (phone.settings[AUDIO_ROUTE] && digamma_audio_set_fruitymusic(1))
         set_notice("Could not start the FruityMusic source on port 9136");
     show_shelves();
+    if (digamma_classic)
+        phone_log("Compat17 library ready, %zu cartridges", phone.library.count);
 }

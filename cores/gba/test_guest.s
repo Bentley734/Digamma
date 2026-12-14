@@ -39,6 +39,14 @@ loop:
     mov r4, #0x3a                @ A writes a value to SRAM.
     strb r4, [r1]
 shoulders:
+    tst r3, #0x02
+    ldreq r5, =0x7c1f            @ B produces magenta.
+    tst r3, #0x04
+    moveq r5, #0x7c00            @ Select produces blue without writing SRAM.
+    tst r3, #0x10
+    ldreq r5, =0x7fe0            @ Right produces cyan.
+    tst r3, #0x08
+    ldreq r5, =0x03ff            @ Start produces yellow.
     tst r3, #0x100
     moveq r5, #0x03e0            @ R produces green.
     tst r3, #0x200

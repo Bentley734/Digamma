@@ -127,6 +127,45 @@ void digamma_set_audio_sink(digamma_audio_sink sink)
     if (core && core->set_audio) core->set_audio(sink);
 }
 
+size_t digamma_state_size(void)
+{
+    if (active == DIGAMMA_GB) return gb_core_state_size();
+    if (!core || !core->state_size || !core->state_write || !core->state_read) return 0;
+    return core->state_size();
+}
+
+int digamma_state_write(void *data, size_t size)
+{
+    if (!data || !size || size != digamma_state_size()) return -1;
+    /* Native formats may leave reserved bytes untouched. */
+    memset(data, 0, size);
+    if (active == DIGAMMA_GB) return gb_core_state_write(data, size);
+    return core->state_write(data, size);
+}
+
+int digamma_state_read(const void *data, size_t size)
+{
+    if (!data || !size || size != digamma_state_size()) return -1;
+    if (active == DIGAMMA_GB) return gb_core_state_read(data, size);
+
+    /* Some serializers embed battery RAM. Keep current cartridge progress
+       even when loading a snapshot taken before a later in-game save. */
+    struct digamma_battery battery = core->battery();
+    if (!battery.size) return core->state_read(data, size);
+    if (!battery.data || battery.size > SAVE_LIMIT) return -1;
+    uint8_t *current = malloc(battery.size);
+    if (!current) return -1;
+    memcpy(current, battery.data, battery.size);
+    int result = core->state_read(data, size);
+    struct digamma_battery restored = core->battery();
+    if (restored.data && restored.size == battery.size)
+        memcpy(restored.data, current, battery.size);
+    else
+        result = -1;
+    free(current);
+    return result;
+}
+
 int digamma_save(void)
 {
     if (active == DIGAMMA_GB) return gb_core_save();

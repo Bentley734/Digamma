@@ -7,12 +7,19 @@
 #include "frame.h"
 #include "phone.h"
 #include "proto.h"
+#include "ps5_states.h"
 
 static const char *directory;
 static double now;
+static int requested = -1;
+int digamma_classic, digamma_hd;
+void classic_event(int event);
+void phone_page(int n) { assert(!digamma_classic); requested = n; }
 static int shown, pad_available, audio_enabled, fruitymusic_enabled, pictures, pcm_batches;
 static uint32_t capabilities;
-static uint16_t buttons, edges;
+static unsigned volume, wallpaper_updates, thumbnails, shell_tiles;
+static int skin_ready;
+static uint16_t buttons, edges, accelerator;
 static int32_t values[PHONE_INTS];
 static char texts[PHONE_TEXTS][256];
 static uint8_t last_frame[DIGAMMA_FRAME_BYTES], baseline[DIGAMMA_FRAME_BYTES];
@@ -24,7 +31,7 @@ int phone_live_picture_supported(void) { return !!(capabilities & PH_CAP_LIVE_PA
 int phone_live_picture_visible(void) { return shown; }
 int phone_pad_state(uint16_t *held, uint16_t *pressed)
 {
-    *held = pad_available && shown ? buttons : 0;
+    *held = pad_available && shown ? buttons | accelerator : 0;
     *pressed = pad_available && shown ? edges : 0;
     edges = 0;
     return pad_available && shown;
@@ -34,6 +41,13 @@ void phone_text(int i, const char *value) { snprintf(texts[i], sizeof texts[i], 
 void phone_log(const char *format, ...) { (void)format; }
 int phone_picture(int i, const void *bc7, uint32_t size)
 {
+    if (i != PIC_DISPLAY) {
+        assert(!digamma_classic && i >= PIC_SHELL0 && i <= PIC_THUMBNAIL && bc7 && size == 16384);
+        if (i < PIC_WALLPAPER) shell_tiles |= 1u << (i - PIC_SHELL0);
+        wallpaper_updates += i == PIC_WALLPAPER;
+        thumbnails += i == PIC_THUMBNAIL;
+        return 0;
+    }
     assert(i == PIC_DISPLAY && (!bc7 || size == sizeof last_frame));
     if (bc7) {
         assert(shown);
@@ -42,6 +56,55 @@ int phone_picture(int i, const void *bc7, uint32_t size)
     }
     return 0;
 }
+
+/* Feed raw compat17 bits through the actual dual-client dispatcher in app.c.
+ * The SDK exposes no dynamic wallpaper, thumbnail or page request here. */
+const char *classic_dir(void) { assert(digamma_classic && !digamma_hd); return directory; }
+double classic_now(void) { return now; }
+void classic_log(const char *format, ...) { (void)format; }
+void classic_int(int i, int32_t value) { assert((unsigned)i < 4); phone_int(i, value); }
+void classic_text(int i, const char *s) { assert((unsigned)i < 6); phone_text(i, s); }
+int classic_picture(int i, const void *bc7, uint32_t size)
+{
+    assert(digamma_classic && !digamma_hd && i == 0);
+    return phone_picture(i, bc7, size);
+}
+int classic_video_supported(void) { return phone_live_picture_supported(); }
+int classic_video_visible(void) { return shown && classic_video_supported(); }
+int classic_pad_extended(void) { return !!(capabilities & PH_CAP_PAD); }
+int classic_pad_state_extended(uint16_t *held, uint16_t *pressed)
+{
+    assert(digamma_classic && !digamma_hd);
+    return phone_pad_state(held, pressed);
+}
+int classic_digamma_skin_ready(void) { assert(!digamma_hd); return skin_ready && classic_video_visible(); }
+
+/* Compat17 HD adds nine 128x128 tiles after the live display. Wallpaper
+ * and state preview slots still belong exclusively to upstream. */
+const char *hd_dir(void) { assert(digamma_classic && digamma_hd); return directory; }
+double hd_now(void) { return now; }
+void hd_log(const char *format, ...) { (void)format; }
+void hd_int(int i, int32_t value) { assert(digamma_hd && (unsigned)i < 4); phone_int(i, value); }
+void hd_text(int i, const char *s) { assert(digamma_hd && (unsigned)i < 6); phone_text(i, s); }
+int hd_picture(int i, const void *bc7, uint32_t size)
+{
+    assert(digamma_classic && digamma_hd);
+    if (!i) return phone_picture(i, bc7, size);
+    assert(i >= 1 && i <= 9 && bc7 && size == 16384);
+    shell_tiles |= 1u << (i - 1);
+    return 0;
+}
+int hd_video_supported(void) { return phone_live_picture_supported(); }
+int hd_video_visible(void) { return shown && hd_video_supported(); }
+int hd_pad_extended(void) { return !!(capabilities & PH_CAP_PAD); }
+int hd_pad_state_extended(uint16_t *held, uint16_t *pressed)
+{
+    assert(digamma_classic && digamma_hd);
+    return phone_pad_state(held, pressed);
+}
+int hd_digamma_skin_ready(void) { return skin_ready && hd_video_visible(); }
+
+void digamma_audio_volume(unsigned value) { assert(value <= 100); volume = value; }
 int digamma_audio_active(int active) { audio_enabled = active; return 0; }
 int digamma_audio_set_fruitymusic(int enabled)
 {
@@ -63,11 +126,323 @@ static void advance(unsigned ticks)
     for (unsigned i = 0; i < ticks; ++i) app_tick(now += 0.004);
 }
 
+static void tap(uint16_t b)
+{
+    buttons = edges = b;
+    advance(2);
+    buttons = 0;
+    advance(3);
+}
+
+static void tools_test(void)
+{
+    tap(PHONE_PAD_R3);
+    assert(values[6] == 2 && values[0] == 1 && !audio_enabled);
+    int frozen = pictures;
+    advance(80);
+    assert(pictures == frozen);
+    for (int i = 1; i <= 3; ++i) {
+        if (i > 1) tap(PHONE_PAD_DOWN);
+        assert(values[0] == i);
+        tap(PHONE_PAD_SQUARE);
+        assert(ps5_state_exists(i) && strstr(texts[1], "Saved"));
+        tap(PHONE_PAD_SQUARE);
+        assert(strstr(texts[1], "again"));
+        tap(PHONE_PAD_TRIANGLE);
+        assert(values[6] == 2 && !strstr(texts[1], "again"));
+    }
+    assert(thumbnails && pictures == frozen);
+    tap(PHONE_PAD_DOWN);
+    tap(PHONE_PAD_LEFT);
+    assert(values[5] == 95 && volume == 95 && !audio_enabled);
+    tap(PHONE_PAD_CROSS);
+    assert(!volume && !values[5]);
+    tap(PHONE_PAD_CROSS);
+    assert(volume == 95);
+    tap(PHONE_PAD_DOWN);
+    tap(PHONE_PAD_RIGHT);
+    assert(strstr(texts[3], "4x"));
+    tap(PHONE_PAD_TRIANGLE);
+    assert(audio_enabled && !values[6]);
+    buttons = edges = PHONE_PAD_R3;
+    advance(90);
+    assert(!audio_enabled && !values[6] && strstr(texts[5], "4x"));
+    buttons = 0;
+    advance(4);
+    assert(audio_enabled && !values[6] && !values[4]);
+    tap(PHONE_PAD_R3);
+    tap(PHONE_PAD_CROSS);
+    assert(strstr(texts[1], "again"));
+    buttons = edges = PHONE_PAD_CROSS;
+    advance(40);
+    assert(!values[6] && !audio_enabled);
+    buttons = 0;
+    advance(20);
+    assert(audio_enabled);
+    now += 31;
+    advance(2);
+    assert(ps5_state_exists(0));
+}
+
+enum {
+    RAW_RIGHT = 1, RAW_LEFT = 2, RAW_DOWN = 8, RAW_CROSS = 16, RAW_SQUARE = 32,
+    RAW_L1 = 64, RAW_R1 = 128, RAW_TRIANGLE = 256, RAW_L2 = 512, RAW_R2 = 1024
+};
+
+static void classic_guide(uint16_t select)
+{
+    buttons = edges = select;
+    advance(96);
+    assert(values[1] == 1 && strstr(texts[2], "Triangle") && strstr(texts[4], "Circle Back"));
+}
+
+static void classic_tools(uint16_t select)
+{
+    classic_guide(select);
+    buttons |= RAW_TRIANGLE;
+    edges = RAW_TRIANGLE;
+    advance(3);
+    buttons = 0;
+    advance(5);
+    assert(values[1] == 2 && !audio_enabled && strstr(texts[2], "Save slot 1"));
+}
+
+static void classic_shelves(void)
+{
+    static const char *const suffix[] = {".gb", ".gbc", ".gba", ".nes", ".sfc", ".md"};
+    for (int i = 0; i < 6; ++i) {
+        classic_event(PHONE_EV_PAGE(2 + i));
+        assert(values[2] == 0 && values[0] == (i ? 1 : 5));
+        assert(strstr(texts[0], suffix[i]) && !audio_enabled);
+        classic_event(PHONE_EV_PAGE(0));
+        assert(values[2] == 0 && strstr(texts[1], "Game skin"));
+    }
+}
+
+static void hd_skins(void)
+{
+    static const char *const names[] = {
+        "Pocket Black", "Atomic Pink", "Plain", "Pikachu", "Bulbasaur", "Charmander",
+        "Squirtle", "Rayquaza SP", "Atomic Purple", "GB Horror", "GBC Berry", "GBC Crystal",
+        "GBC Dandelion", "GBC Grape", "GBC Kiwi", "Pocket White", "Pokémon Yellow",
+        "Custom panel", "Custom SP",
+    };
+    assert(!strcmp(texts[2], "Atomic Pink"));
+    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
+        shell_tiles = 0;
+        classic_event(i == 0 ? PHONE_EV_LEFT | 2 : 2);
+        assert(!strcmp(texts[2], names[i]) && shell_tiles == 0x1ff && !values[2]);
+        if (i != 2 && i != 7 && i < 17) continue;
+        int before = pictures;
+        classic_event(PHONE_EV_PAGE(1));
+        assert(values[2] == 120);
+        advance(40);
+        int shape = i == 2 ? 2 : i == 17 ? 0 : 1;
+        int scale = shape == 1 ? 3 : 4;
+        assert(pictures > before && audio_enabled && values[2] == 121 + 2 * shape + 6 * scale + 36);
+        classic_event(PHONE_EV_PAGE(0));
+        assert(!values[2] && !audio_enabled && !strcmp(texts[2], names[i]));
+    }
+    /* Leave the custom SP selected for the restart and cross-host checks. */
+    assert(!wallpaper_updates && !thumbnails && requested == -1);
+}
+
+static void classic_flow(void)
+{
+    /* These event numbers belong to compat/app_gen.h, not the upstream
+     * table. Updating one layout should never silently reorder the other. */
+    assert(!wallpaper_updates && shell_tiles == (digamma_hd ? 0x1ffu : 0u) && !values[1] && volume == 100);
+    assert(!values[2] && !pictures);
+    classic_event(0);  /* Refresh */
+    assert(strstr(texts[1], "Game skin") && !strcmp(texts[2], "Pocket Black"));
+    classic_shelves();
+    classic_event(2);  /* Adjust */
+    assert(!strcmp(texts[2], "Atomic Pink"));
+    classic_event(1);  /* Option */
+    assert(strstr(texts[1], "Scale") && !strcmp(texts[2], "Integer"));
+    classic_event(PHONE_EV_LEFT | 2);
+    assert(!strcmp(texts[2], "Fit"));
+    classic_event(2);
+    classic_event(PHONE_EV_LEFT | 1);
+    assert(!strcmp(texts[2], "Atomic Pink"));
+    classic_event(PHONE_EV_PAGE(2));
+    assert(values[0] == 5 && strstr(texts[5], "of 6"));
+    for (int row = 0; row < 5; ++row) {
+        classic_event(5 + row);
+        assert(values[1] && !strncmp(texts[row], "> ", 2));
+    }
+    classic_event(4); /* Next */
+    assert(values[0] == 1 && strstr(texts[5], "of 6"));
+    classic_event(3); /* Previous */
+    assert(values[0] == 5 && !strncmp(texts[4], "> ", 2));
+    classic_event(PHONE_EV_PAGE(0));
+    classic_event(PHONE_EV_PAGE(3));
+    classic_event(5);
+    assert(values[1] && strstr(texts[0], ".gbc"));
+    classic_event(PHONE_EV_PAGE(1));
+    assert(!values[1] && values[2] == 120);
+    capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
+    pad_available = 1;
+    advance(10);
+    assert(!audio_enabled && !pictures);
+    shown = 1;
+    buttons = edges = RAW_CROSS;
+    advance(5);
+    assert(values[2] == 120 && !audio_enabled && !pictures && strstr(texts[5], "Release"));
+    buttons = 0;
+    accelerator = edges = RAW_R2;
+    advance(60);
+    assert(pictures > 2 && audio_enabled && pcm_batches > 0);
+    int unpainted = 121 + (digamma_hd ? 0 : 2) + 6 * 4;  /* HD panel or legacy Atomic Pink, 4x GBC */
+    assert(values[2] == unpainted);
+    skin_ready = 1;
+    advance(2);
+    assert(values[2] == unpainted + 36);
+    skin_ready = 0;
+    advance(2);
+    assert(values[2] == unpainted);
+    skin_ready = 1;
+    memcpy(baseline, last_frame, sizeof baseline);
+    buttons = edges = RAW_CROSS | RAW_RIGHT;
+    advance(40);
+    assert(memcmp(baseline, last_frame, sizeof baseline));
+    buttons = 0;
+    advance(5);
+
+    classic_guide(RAW_L1);
+    for (int mute = 1; mute >= 0; --mute) {
+        buttons = RAW_L1 | RAW_R1;
+        edges = RAW_R1;
+        advance(3);
+        assert(audio_enabled == !mute && values[1] == 1);
+        buttons = RAW_L1;
+        advance(3);
+    }
+    buttons |= RAW_TRIANGLE;
+    edges = RAW_TRIANGLE;
+    advance(3);
+    buttons = RAW_TRIANGLE; /* Releasing Select first must not press B. */
+    advance(85);
+    assert(!audio_enabled && !values[1] && strstr(texts[5], "2x"));
+    buttons = 0;
+    advance(5);
+    assert(audio_enabled && !values[0] && !values[1]);
+    classic_tools(RAW_L1);
+    int frozen = pictures;
+    tap(RAW_SQUARE);
+    assert(ps5_state_exists(1) && strstr(texts[3], "Saved"));
+    tap(RAW_CROSS);
+    assert(strstr(texts[3], "again"));
+    tap(RAW_TRIANGLE);
+    assert(values[1] == 2 && !strstr(texts[3], "again"));
+    for (int i = 0; i < 3; ++i) tap(RAW_DOWN);
+    tap(RAW_LEFT);
+    assert(volume == 95 && strstr(texts[1], "95%") && !audio_enabled);
+    tap(RAW_DOWN);
+    tap(RAW_RIGHT);
+    assert(strstr(texts[1], "4x") && frozen == pictures && !thumbnails);
+    tap(RAW_TRIANGLE);
+    assert(!values[1] && audio_enabled);
+    classic_tools(RAW_L1);
+    tap(RAW_CROSS);
+    tap(RAW_CROSS);
+    advance(40);
+    assert(!values[1] && audio_enabled && pictures > frozen);
+    shown = 0;
+    advance(3);
+    assert(!audio_enabled && !values[2] && ps5_state_exists(0));
+    shown = 1;
+    advance(40);
+    assert(audio_enabled && values[2] == unpainted + 36);
+    classic_event(PHONE_EV_PAGE(3)); /* Native Circle returns to the library. */
+    assert(!audio_enabled && values[1] && !values[2] && requested == -1);
+    classic_event(PHONE_EV_PAGE(0));
+    assert(values[1] && strstr(texts[0], "Quick Resume"));
+    classic_shelves();
+    if (digamma_hd) hd_skins();
+    printf("Compat17%s navigation, settings, pad, skin readiness, tools and save states passed.\n",
+           digamma_hd ? " HD (17 built-ins and two PNGs)" : "");
+}
+
+static void resume_classic(int from_upstream)
+{
+    assert(!wallpaper_updates && shell_tiles == (digamma_hd ? 0x1ffu : 0u));
+    assert(!values[2] && values[1] && strstr(texts[0], "Quick Resume"));
+    assert(strstr(texts[0], ".gbc") && volume == (from_upstream ? 90u : 95u));
+    const char *skin = digamma_hd ? (from_upstream ? "Rayquaza SP" : "Custom SP")
+                                  : (from_upstream ? "Pocket Black" : "Atomic Pink");
+    assert(!strcmp(texts[2], skin));
+    capabilities = PH_CAP_LIVE_PAGE | PH_CAP_PAD;
+    skin_ready = shown = pad_available = 1;
+    classic_event(PHONE_EV_PAGE(1));
+    assert(values[2] == 120);
+    advance(100);
+    assert(pictures && audio_enabled && ps5_state_exists(from_upstream ? 3 : 1));
+    int scale = from_upstream ? 5 : digamma_hd ? 3 : 4;
+    int shape = digamma_hd || !from_upstream; /* SP on HD, Atomic Pink on legacy restart. */
+    assert(values[2] == 121 + 2 * shape + 6 * scale + 36);
+    classic_tools(from_upstream ? RAW_L2 : RAW_L1);
+    tap(RAW_CROSS);
+    assert(strstr(texts[3], "again"));
+    tap(RAW_CROSS);
+    advance(40);
+    assert(!values[1] && audio_enabled);
+    puts(from_upstream ? "Upstream saves resumed on compat17." : "Compat17 saved settings and resumed after restart.");
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
     directory = argv[1];
+    const char *mode = argc == 3 ? argv[2] : "";
+    digamma_classic = !strncmp(mode, "compat17", 8);
+    digamma_hd = !strncmp(mode, "compat17-hd", 11);
+    if (digamma_classic) values[2] = 120; /* A stale Play overlay must not cover the library. */
     app_init();
+    if (digamma_classic) {
+        if (!strcmp(mode, "compat17") || !strcmp(mode, "compat17-hd")) classic_flow();
+        else resume_classic(strstr(mode, "-from-upstream") != NULL);
+        return 0;
+    }
+    assert(wallpaper_updates && shell_tiles == (1u << (PIC_WALLPAPER - PIC_SHELL0)) - 1);
+    if (!strcmp(mode, "upstream-from-compat17") || !strcmp(mode, "upstream-from-compat17-hd")) {
+        int hd_save = !strcmp(mode, "upstream-from-compat17-hd");
+        assert(values[1] && volume == 95 && strstr(texts[7], ".gbc"));
+        capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD;
+        shown = pad_available = 1;
+        app_event(PHONE_EV_PAGE(1));
+        advance(100);
+        assert(pictures && audio_enabled && ps5_state_exists(1));
+        tap(PHONE_PAD_R3);
+        tap(PHONE_PAD_CROSS);
+        assert(strstr(texts[1], "again"));
+        tap(PHONE_PAD_CROSS);
+        advance(40);
+        assert(audio_enabled && !values[6]);
+        app_event(PHONE_EV_PAGE(0));
+        app_event(PHONE_EV_PAGE(8));
+        assert(strstr(texts[0], hd_save ? "Custom SP" : "Pocket Black") && strstr(texts[8], "4x"));
+        assert(values[2] == (hd_save ? 2 : 1));
+        puts("Compat17 saves resumed on upstream.");
+        return 0;
+    }
+    if (argc == 3) {
+        /* Cold start, after a separate process exits with a live game. */
+        assert(values[1] && volume == 90 && strstr(texts[7], "Quick Resume") && strstr(texts[7], ".gbc"));
+        capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD;
+        shown = pad_available = 1;
+        accelerator = edges = PHONE_PAD_R2;
+        app_event(PHONE_EV_PAGE(1));
+        advance(100);
+        assert(pictures && audio_enabled && strstr(texts[0], ".gbc"));
+        assert(values[2] == 115 && ps5_state_exists(3));
+        app_event(PHONE_EV_PAGE(0));
+        app_event(PHONE_EV_PAGE(8));
+        assert(strstr(texts[7], "Vice Pink Dark") && strstr(texts[8], "4x"));
+        assert(strstr(texts[0], "Rayquaza SP") && values[2] == 2 && strstr(texts[9], "90%"));
+        puts("Quick Resume and settings survived a process restart.");
+        return 0;
+    }
     assert(!strcmp(texts[1], "1") && !values[1]);  // GBC shelf and no loaded game
     app_event(PHONE_EV_PAGE(3));
     assert(values[0] == 1 && strstr(texts[0], ".gbc") && !strcmp(texts[7], "Game Boy Color"));
@@ -78,10 +453,19 @@ int main(int argc, char **argv)
 
     capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE;
     advance(2);
-    assert(strstr(texts[5], "FruitBasket 0.2.4") && !pictures && !audio_enabled);
+    assert(strstr(texts[5], "FruitBasket 0.2.5") && !pictures && !audio_enabled);
+    assert(requested == 3);
+    app_event(PHONE_EV_PAGE(3));
+    assert(strstr(texts[5], "FruitBasket 0.2.5"));
+    requested = -1;
     capabilities |= PH_CAP_PAD;
+    app_event(PHONE_EV_PAGE(1));
     shown = pad_available = 1;
-    buttons = edges = PHONE_PAD_CROSS;
+    /* Keep R2 down across startup, both Circle profiles, the tools
+     * overlay, fast-forward, a restore and a controller reconnect. */
+    accelerator = PHONE_PAD_R2;
+    buttons = PHONE_PAD_CROSS;
+    edges = buttons | accelerator;
     advance(4);
     assert(strstr(texts[5], "Release the controller") && !audio_enabled);
     buttons = 0;
@@ -92,6 +476,40 @@ int main(int argc, char **argv)
     advance(40);
     assert(memcmp(baseline, last_frame, sizeof baseline));
 
+    assert(strstr(texts[4], "Circle B"));
+    tap(PHONE_PAD_CIRCLE);
+    assert(requested == -1 && audio_enabled);
+    buttons = edges = PHONE_PAD_L3;
+    advance(8);
+    buttons |= PHONE_PAD_R3;
+    edges = PHONE_PAD_R3;
+    advance(2);
+    buttons = 0;
+    advance(3);
+    assert(requested == -1 && strstr(texts[4], "Circle Back") && !values[6]);
+    buttons = edges = PHONE_PAD_CIRCLE;
+    advance(10);
+    assert(requested == -1 && !audio_enabled);
+    buttons = 0;
+    advance(4);
+    assert(requested == 3);
+    app_event(PHONE_EV_PAGE(3));
+    requested = -1;
+    app_event(PHONE_EV_PAGE(1));
+    advance(30);
+    assert(strstr(texts[4], "Circle B") && audio_enabled);
+    tap(PHONE_PAD_R3);
+    tap(PHONE_PAD_CIRCLE);
+    assert(requested == 3 && !audio_enabled);
+    app_event(PHONE_EV_PAGE(3));
+    requested = -1;
+    app_event(PHONE_EV_PAGE(1));
+    advance(30);
+    tools_test();
+    accelerator = 0;
+    advance(4);
+    assert(audio_enabled && !values[6] && requested == -1);
+    accelerator = edges = PHONE_PAD_R2;
     const int pictures_before_hide = pictures;
     const int pcm_before_hide = pcm_batches;
     shown = 0;
@@ -123,9 +541,10 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(0));
     assert(values[1] == 1);
     app_event(PHONE_EV_PAGE(8));
-    assert(strstr(texts[0], "Pocket Black") && strstr(texts[1], "Integer") && strstr(texts[4], "Muted"));
+    assert(strstr(texts[0], "Pocket Black") && values[2] == 1);
+    assert(strstr(texts[1], "Integer") && strstr(texts[4], "Muted"));
     app_event(EV_DIGAMMA_THEME);
-    assert(strstr(texts[0], "Atomic Purple") && strstr(texts[4], "Muted"));
+    assert(strstr(texts[0], "Atomic Pink") && strstr(texts[4], "Muted"));
     app_event(EV_DIGAMMA_AUDIO);
     assert(strstr(texts[4], "On"));
     assert(strstr(texts[6], "PS5"));
@@ -155,5 +574,44 @@ int main(int argc, char **argv)
     app_event(PHONE_EV_PAGE(8));
     app_event(EV_DIGAMMA_AUDIO_ROUTE);
     assert(strstr(texts[6], "PS5") && !fruitymusic_enabled);
-    puts("Stock Digamma app flow passed controller, playback, mute, output selection, and clean L1 hints.");
+    app_event(PHONE_EV_LEFT | EV_DIGAMMA_STYLE);
+    assert(strstr(texts[7], "Vice Pink Dark") && wallpaper_updates >= 2);
+    app_event(PHONE_EV_LEFT | EV_DIGAMMA_VOLUME);
+    assert(volume == 90 && values[5] == 90);
+    app_event(EV_DIGAMMA_THEME);
+    assert(strstr(texts[0], "Plain") && !values[2]);
+    for (int i = 0; i < 6; ++i) app_event(EV_DIGAMMA_THEME);
+    assert(strstr(texts[0], "Atomic Purple") && values[2] == 1);
+    shell_tiles = 0;
+    app_event(PHONE_EV_LEFT | EV_DIGAMMA_THEME);
+    app_event(EV_DIGAMMA_SCALING);
+    assert(strstr(texts[0], "Rayquaza SP") && values[2] == 2 && shell_tiles == 0x1ff);
+    app_event(EV_DIGAMMA_BUTTONS);
+    app_event(EV_DIGAMMA_BUTTONS);
+    assert(strstr(texts[3], "L1/R1"));
+    app_event(PHONE_EV_PAGE(0));
+    app_event(PHONE_EV_PAGE(1));
+    advance(50);
+    assert(values[2] == 115 && audio_enabled);
+    buttons = edges = PHONE_PAD_L2;
+    advance(94);
+    assert(values[6] == 1 && strstr(texts[4], "L2") && strstr(texts[4], "L3 Start"));
+    assert(strstr(texts[2], "L2 + R1"));
+    accelerator = 0;
+    advance(5);
+    accelerator = edges = PHONE_PAD_R2;
+    advance(6);
+    assert(audio_enabled && volume == 90 && values[6] == 1);
+    for (int mute = 1; mute >= 0; --mute) {
+        buttons = PHONE_PAD_L2 | PHONE_PAD_R1;
+        edges = PHONE_PAD_R1;
+        advance(3);
+        assert(audio_enabled == !mute);
+        buttons = PHONE_PAD_L2;
+        advance(3);
+    }
+    buttons = 0;
+    advance(6);
+    assert(audio_enabled && !values[6]);
+    puts("PS5 app flow passed with R2 held across launch, controls, mute, tools and fast-forward.");
 }

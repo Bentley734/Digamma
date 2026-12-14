@@ -292,6 +292,62 @@ const uint8_t *gb_core_pixels(void)
     return core ? (const uint8_t *)emulator_get_frame_buffer(core) : NULL;
 }
 
+/* Binjgb's state excludes the host scheduler, audio resampler and DC filter. */
+struct gb_timing {
+    Ticks deadline;
+    uint32_t freq_counter, divisor;
+    int32_t dc[2];
+};
+
+size_t gb_core_state_size(void)
+{
+    return core ? s_emulator_state_size + sizeof(struct gb_timing) : 0;
+}
+
+int gb_core_state_write(void *data, size_t size)
+{
+    if (!core || !data || size != gb_core_state_size()) return -1;
+    FileData state = {data, s_emulator_state_size};
+    if (emulator_write_state(core, &state) != OK) return -1;
+    struct gb_timing *timing = (struct gb_timing *)(state.data + state.size);
+    const AudioBuffer *audio = emulator_get_audio_buffer(core);
+    timing->deadline = deadline;
+    timing->freq_counter = audio->freq_counter;
+    timing->divisor = audio->divisor;
+    memcpy(timing->dc, audio_dc, sizeof audio_dc);
+    return 0;
+}
+
+int gb_core_state_read(const void *data, size_t size)
+{
+    if (!core || !data || size != gb_core_state_size()) return -1;
+    FileData state = {(uint8_t *)data, s_emulator_state_size};
+    FileData battery = {0};
+    int result = -1;
+    if (emulator_has_battery_ram(core)) {
+        emulator_init_ext_ram_file_data(core, &battery);
+        if (!battery.data || emulator_write_ext_ram(core, &battery) != OK) goto done;
+    }
+    if (emulator_read_state(core, &state) != OK) goto done;
+    if (battery.data && emulator_read_ext_ram(core, &battery) != OK) goto done;
+
+    const struct gb_timing *timing = (const struct gb_timing *)(state.data + state.size);
+    deadline = timing->deadline;
+    memcpy(audio_dc, timing->dc, sizeof audio_dc);
+    AudioBuffer *audio = emulator_get_audio_buffer(core);
+    audio->freq_counter = timing->freq_counter;
+    audio->divisor = timing->divisor;
+    audio->position = audio->data;
+    /* Refresh the cached DMG colors without resetting the game's SGB palettes. */
+    static const PaletteRGBA grayscale = {{0xffffffff, 0xffaaaaaa, 0xff555555, 0xff000000}};
+    for (int i = 0; i < PALETTE_TYPE_COUNT; ++i)
+        emulator_set_bw_palette(core, i, &grayscale);
+    result = 0;
+done:
+    file_data_delete(&battery);
+    return result;
+}
+
 int gb_core_save(void)
 {
     if (!core || !battery_path[0] || !battery_dirty || !emulator_has_battery_ram(core))
