@@ -16,6 +16,46 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_library_focus(widget, attribute, values, visible):
+    """The first visible action takes focus on entry, with or without a checkpoint."""
+    from phonekit import ui
+    from phonekit.game import kid, kids, text
+
+    rows = kids(kid(widget("SP_Options_P0"), "Children"), "Item")
+    names = [text(kid(row, "Name")) for row in rows]
+    assert names[1:4] == ["ResumeRow_P0", "LibraryNotice", "Systems0_P0"]
+    assert values(widget("ResumeGame_P0"), "HashParameter") == ["PAGE_1"]
+    for row, available in ((rows[1], 1), (rows[3], 0)):
+        assert "setFocus" in values(row, "Name")
+        assert any(ui.TAKE in flags for flags in values(row, "Flags"))
+        links = {text(kid(kid(item, "MemberPath"), "Path")): item
+                 for item in kids(kid(kid(row, "BindingSet"), "LinkRequests"), "Item")}
+        gate = links["BehaviorSet.Behaviors.setFocus.Enabled"]
+        assert text(kid(kid(gate, "BindingSetup"), "Path")) == ui.INT(1)
+        assert attribute(kid(kid(gate, "Converter"), "TargetValue"), "value") == available
+        focus = links["BehaviorSet.Behaviors.setFocus.FocusIndex"]
+        assert text(kid(kid(focus, "BindingSetup"), "Path")) == ui.FPAGE()
+        convert = kid(focus, "Converter")
+        assert attribute(convert, "Default") == 63
+        entry, = kids(kid(convert, "Dictionary"), "Item")
+        assert int(attribute(entry, "key")) == 0 and attribute(entry, "value") == 0
+        first = "ResumeGame_P0" if available else "System0_P0"
+        assert first in visible(row, {ui.INT(1): available})
+
+
+def check_launch_layer(layer, background, field, code, attribute, values, visible):
+    from phonekit import ui
+    from phonekit.game import kid
+    assert kid(layer, "DependencyLayoutParams") == kid(background, "DependencyLayoutParams")
+    assert kid(layer, "LayoutParams") == ui.FILL()
+    assert values(kid(layer, "SpecializedLayoutParams"), "Stretch") == ["FILL"]
+    assert attribute(layer, "Alpha") == 0 and not visible(layer, {})
+    for mode in (*range(17), 120, 150):
+        assert bool(visible(layer, {ui.PAGE(): 0, field: mode})) == (mode == code)
+    for page in range(1, 9):
+        assert not visible(layer, {ui.PAGE(): page, field: code})
+
+
 def check_light_surface(button, name, visible, field, *, packed=False):
     """Light cards keep the same labels and bindings on a single focus target."""
     from phonekit.game import find, kid, kids, named, text
@@ -181,13 +221,13 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.11"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.12"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
         assert (target / "icon.bc7").stat().st_size == 16384
         pictures = (target / "pictures.h").read_text(encoding="ascii")
-        # Check the packed icon itself, including compat17's shared live slot.
+        # Unlike compat17 the live still is independent of the launcher.
         source_icon = str(ROOT / "icon.png")
         # Match FruitBasket's visible diameter, even if a source has transparent margins.
         listing = picture.load_rgba(source_icon, 128, 128, 0.22)
@@ -197,9 +237,13 @@ def main():
             assert image[mid, :, 3].min() >= 128 and image[:, mid, 3].min() >= 128
         assert (target / "icon.bc7").read_bytes() == picture.bc7(listing)
         launcher = picture.bc7(tile)
-        for slot in (0, 12):
+        from PIL import Image
+        with Image.open(ROOT / "pc/vodka/splash.jpeg") as art:
+            portrait = art.convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
+            splash = picture.bc7(picture.load_rgba(portrait, 256, 256))
+        for slot, expected in ((0, splash), (12, launcher)):
             pixels = re.search(rf"PIC{slot}\[65536\] = \{{([\d,]+)\}};", pictures)
-            assert pixels and bytes(map(int, pixels[1].split(","))) == launcher
+            assert pixels and bytes(map(int, pixels[1].split(","))) == expected
         assert "#define APP_ICON_GLYPH " in pictures
         picture_table = next(line for line in pictures.splitlines() if "APP_PICS[" in line)
         assert "APP_PICS[13]" in picture_table
@@ -231,7 +275,14 @@ def main():
         wallpaper = widget("MenuWallpaper")
         grid = widget("GRD_Content")
         layers = kids(kid(grid, "Children"), "Item")
-        assert layers[-1] is canvas and layers[layers.index(widget("RECT_Background")) + 1] is wallpaper
+        splash = widget("LaunchSplash")
+        assert layers[-2:] == [canvas, splash] and layers[layers.index(widget("RECT_Background")) + 1] is wallpaper
+        assert texture(splash) == texture(widget("FitSP"))
+        check_launch_layer(splash, wallpaper, ui.INT(4), 2, attribute, values, visible)
+        for name in ("ResumeGame", "OpenSettings", *(f"System{i}" for i in range(6))):
+            select = kid(widget(name + "_P0"), "BindingSet")
+            assert values(select, "Path")[:2] == ["BehaviorSet.Behaviors.selectable.Enabled", ui.INT(4)]
+            assert values(select, "Operator")[0] == "NOT_EQUAL"
         for layer in (canvas, wallpaper):
             assert attribute(kid(layer, "DependencyLayoutParams"), "rowSpan") == 2
         # Play owns Circle. No native Back event may also navigate the page.
@@ -304,6 +355,7 @@ def main():
             assert ("SV_Options_P8" in shown) == (page == 8)
         assert values(home, "HashParameter") == [*(f"PAGE_{n}" for n in range(1, 9)), "DIGAMMA_REFRESH"]
         assert values(widget("ResumeGame_P0"), "RawText") == ["Quick Resume"]
+        check_library_focus(widget, attribute, values, visible)
         assert values(widget("OpenSettings_P0"), "HashParameter") == ["PAGE_8"]
         check_light_surface(widget("OpenSettings_P0"), "LightTile", visible, ui.INT(6))
         for i, slot in enumerate((0, 1, 2, 3, 4, 6)):

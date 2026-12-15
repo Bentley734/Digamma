@@ -11,13 +11,14 @@ from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, set_text, text
 
 from compat_wallpaper import menu_background
-from ps5_menu import STYLES, badge, menu_button, menu_chrome, surface
+from ps5_menu import STYLES, badge, launch_layer, library_focus, menu_button, menu_chrome, surface
 from theme_art import (PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, COMPAT_GRID, PANEL_GRID, SP_GRID,
                        compat_skin_pieces, skin_layer, skin_pieces)
 
 
 HD = False
 WALLPAPER = False
+SPLASH = 2 * len(STYLES)
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", nargs="?")
@@ -85,6 +86,11 @@ def page_behaviors(page, focus_event=None):
 
 def page_tile(name, page, width, height, children, *, primary=False, highlighted=True, focus_event=None):
     behaviors = page_behaviors(page, focus_event)
+    binding = None
+    if WALLPAPER and name in ("ResumeGame", "System0"):
+        # The two possible entry targets must ignore the launch press. HDW
+        # has room for two more links on the status field, none on mode.
+        binding = ui.bind_if("BehaviorSet.Behaviors.selectable.Enabled", ui.INT(0), -1, "NOT_EQUAL")
     face = ([ui.rect("TileSurface", ACCENT, radius=14, alpha=94), *children] if primary else
             surface("Tile", children, ui.INT(0), packed=True))
     if name.startswith("System"):
@@ -94,7 +100,7 @@ def page_tile(name, page, width, height, children, *, primary=False, highlighted
         [ui.rect(f"{name}Focus", style="WIDGET_FOCUS_ADORNMENT", radius=18,
                  binding=ui.focus_binding() if highlighted else None),
          ui.panel("TileInterior", face, ui.FILL(m=(6, 6, 6, 6)))],
-        ui.LP(width, height), behaviors,
+        ui.LP(width, height), behaviors, binding=binding,
     )
 
 
@@ -221,8 +227,7 @@ def gameplay_canvas():
 class DigammaLayout(App):
     def _single_screen(self, pages):
         top, tree = super()._single_screen(pages)
-        # A Resume tile is conditional, so don't use it as the boot focus.
-        named(tree, "ResumeGameFocus")[3].insert(2, ui.focus_binding())
+        library_focus(tree)
 
         # The gameplay canvas spans both grid rows. Menu pages keep the SDK scrolling content.
         grid = named(tree, "GRD_Content")
@@ -252,13 +257,17 @@ class DigammaLayout(App):
             layer[3].insert(2, copy.deepcopy(kid(background, "DependencyLayoutParams")))
         index = children.index(background) + 1
         children[index:index] = backdrops
+        if WALLPAPER:
+            # Classic shares slot 0 with its icon. Only HDW can paint an
+            # independent menu image, after the host confirms the upload.
+            children.append(launch_layer(background, sky, ui.INT(2), SPLASH))
         return top, tree
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.11",
+    name="Digamma", slug="digamma", glyph=DISPLAY_TEXTURE, version="0.4.12",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="FruitBasket app audio, Options as Start and new controller settings",
+    changes="Quick Resume selected first in the library and a one-second phone splash screen",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0, LIBRARY_PAGE: 0},
 )
 
@@ -361,7 +370,7 @@ def library_home():
         ui.label("SettingsTitle", "Settings", lp=ui.CENTER(), color=INK, size=35),
     ])
     return ui.stack("LibraryHome", [
-        heading("LibraryHeading", "Cartridge library"), notice("LibraryNotice"), resume_tile(),
+        heading("LibraryHeading", "Cartridge library"), resume_tile(), notice("LibraryNotice"),
         *(row(f"Systems{index // 2}", system_tile(index), system_tile(index + 1))
           for index in range(0, len(SYSTEMS), 2)),
         row("LibraryActions", settings, ui.button("DIGAMMA_REFRESH", "Refresh", 252, 80, size=30, radius=18)),

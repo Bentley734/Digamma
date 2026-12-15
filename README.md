@@ -1,18 +1,25 @@
 <img align="right" width="80" height="80" alt="Digamma palm icon" src="icon.png">
 
-# Digamma for PS5 · v0.4.11
+# Digamma for PS5 · v0.4.12
 
-**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.11/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.11/Digamma-PS5-v0.4.11.zip) · [Official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9) · [Windows version](https://github.com/Bentley734/Digamma-PC)
+**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.12/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.12/Digamma-PS5-v0.4.12.zip) · [Official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9) · [Windows version](https://github.com/Bentley734/Digamma-PC)
 
 Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. **Use [official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9)** for app audio, Options as Start, HD skins and all eight menu styles. No custom FruitBasket build is required. The same installer still works on compat17 and compat17 HD.
 
-| Cartridge library | Game selection | Settings | Hold L1 for controls |
-| :---: | :---: | :---: | :---: |
-| ![System library](docs/ps5/ps5-library.png) | ![Game Boy Color browser](docs/ps5/ps5-browser.png) | ![Vice Pink Dark settings with Sound set to Both](docs/ps5/ps5-settings.png) | ![Game Boy Color demo with the guide held open](docs/ps5/ps5-controls-gbc.png) |
+| Phone launch | Quick Resume | Game selection | Settings | Hold L1 for controls |
+| :---: | :---: | :---: | :---: | :---: |
+| ![One-second Digamma splash](docs/ps5/ps5-splash.png) | ![Quick Resume selected above all six systems](docs/ps5/ps5-quick-resume.png) | ![Game Boy Color browser](docs/ps5/ps5-browser.png) | ![Vice Pink Dark settings with Sound set to Both](docs/ps5/ps5-settings.png) | ![Game Boy Color demo with the guide held open](docs/ps5/ps5-controls-gbc.png) |
 
 *Desktop previews rendered with the FruitBasket SDK and original demo cartridges.*
 
-## What changed in v0.4.11
+## What changed in v0.4.12
+
+- **Open Digamma from the phone** to see the same splash artwork as on PC for one second. The library opens automatically. Going back from Settings or a game skips the splash.
+- **Quick Resume** is the first row and starts selected when a recent cartridge is available. Press **Cross** to continue. With no recent cartridge, focus starts on **Game Boy**.
+
+Official FruitBasket v0.2.9 and compat17 HD with wallpaper support can show the splash. Original compat17 and earlier HD builds open the library directly and get the same Quick Resume behavior.
+
+## Audio and controls from v0.4.11
 
 Thank you to [hadobedo](https://github.com/hadobedo) for [PR #2](https://github.com/Bentley734/Digamma/pull/2), the FruitBasket audio integration, controller changes, guide fixes and console testing of the original PR.
 
@@ -21,7 +28,7 @@ Thank you to [hadobedo](https://github.com/hadobedo) for [PR #2](https://github.
 - **Settings → Buttons** offers Standard, Square/Triangle and X/O swapped. **L3** supports hold or toggle for fast-forward. R2 stays available to GTA.
 - The **L1 guide** shows each control on one line and closes when you release L1. The browser shows the exit shortcut before launch.
 
-The integrated build passed simulated app, controller, layout, audio and save tests. Playback alongside live radio and final rendering still need a PS5 check.
+The v0.4.12 tests cover simulated launches, navigation, controls, skins, audio and save restores. Final rendering and live radio playback still need a PS5 check.
 
 ## Menu styles
 
@@ -47,7 +54,7 @@ If you switch hosts, restart Digamma after the new host is running. If the versi
 
 ### Checking startup
 
-The first screen should show **Cartridge library** with six systems even before you add ROMs. For the recommended build, look for `Digamma 0.4.11, phone interface upstream` in `/data/fruitbasket/apps/digamma/digamma.log`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from the same session.
+The **Cartridge library** should list six systems even before you add ROMs. For the recommended build, look for `Digamma 0.4.12, phone interface upstream` in `/data/fruitbasket/apps/digamma/digamma.log`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from the same session.
 
 Digamma recognizes `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/` and `roms/Genesis/`, plus older flat libraries in `roms/`. The game runs at its cartridge rate and the phone displays up to 30 pictures per second.
 

@@ -57,6 +57,16 @@ def skin_layer(prefix, textures, grid, states, *, preview=False):
 
 ROOT = Path(__file__).resolve().parent
 PHONE_ICON = str(ROOT / "icon.png")
+
+
+def launch_art(size):
+    """Pack the entire PC portrait into a square BC7 slot. The UI fills 864x1536."""
+    with Image.open(ROOT / "pc/vodka/splash.jpeg") as image:
+        if image.width * PHONE_HEIGHT != image.height * PHONE_WIDTH:
+            raise ValueError("The phone launch artwork must be 9:16")
+        return image.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+
+
 # IDs 0..2 match the original PS5 preferences. The original purple file is pink.
 SKINS = (
     ("Pocket Black", "pocket-black"), ("Atomic Pink", "atomic-purple"),
@@ -126,7 +136,8 @@ def write_art(path):
         print("static const char *const skin_names[] = {", file=out)
         for label, _ in SKINS:
             print(f'    "{label}",', file=out)
-        print("};\nstatic const uint8_t shells[][%d][16384] = {" % len(PANEL_GRID), file=out)
+        print("};\nstatic const uint8_t launch_wallpaper[16384] =", encode(launch_art(TILE_SIZE)), ";", file=out)
+        print("static const uint8_t shells[][%d][16384] = {" % len(PANEL_GRID), file=out)
         for _, name in SKINS:
             print("{", ",".join(map(encode, skin_pieces(name))), "},", file=out)
         print("};\nstatic const uint8_t wallpapers[][16384] = {", file=out)

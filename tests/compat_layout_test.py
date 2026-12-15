@@ -12,9 +12,9 @@ import sys
 import tempfile
 
 if __package__:
-    from .layout_test import check_light_surface, check_skin_grid
+    from .layout_test import check_launch_layer, check_library_focus, check_light_surface, check_skin_grid
 else:
-    from layout_test import check_light_surface, check_skin_grid
+    from layout_test import check_launch_layer, check_library_focus, check_light_surface, check_skin_grid
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -106,7 +106,7 @@ def main():
         widgets = find(tree, lambda n: n[1] == "Item" and kids(n, "LayoutParams"))
         assert len(widgets) <= (500 if dedicated else 625), len(widgets)
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.11"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.12"
         assert (target / "rbf/screen.rbf").stat().st_size <= 512 * 1024
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header and "#define PIC_DISPLAY 0 " in header
@@ -193,6 +193,15 @@ def main():
         assert not values(wallpaper, "TiledTextureId")
         if dedicated:
             image = widget("MenuWallpaperHD")
+            splash = widget("LaunchSplash")
+            assert content[-1] is splash and texture(splash) == texture(image)
+            check_launch_layer(splash, image, ui.INT(2), 16, attribute, values, visible)
+            for name in ("ResumeGame", "System0"):
+                select = kid(widget(name + "_P0"), "BindingSet")
+                assert values(select, "Path") == ["BehaviorSet.Behaviors.selectable.Enabled", ui.INT(0)]
+                assert values(select, "Operator") == ["NOT_EQUAL"]
+                link = kid(kid(select, "LinkRequests"), "Item")
+                assert attribute(kid(kid(link, "Converter"), "TargetValue"), "value") == -1
             assert content[content.index(wallpaper) + 1] is image
             assert kid(image, "DependencyLayoutParams") == kid(wallpaper, "DependencyLayoutParams")
             assert kid(image, "LayoutParams") == ui.FILL()
@@ -211,6 +220,7 @@ def main():
             assert not visible(image, {})
         else:
             assert "MenuWallpaperHD" not in values(grid, "Name")
+            assert "LaunchSplash" not in values(grid, "Name")
             assert "PIC_WALLPAPER" not in header
         assert attribute(kid(canvas, "DependencyLayoutParams"), "rowSpan") == 2
         # The canvas itself must contain no opaque content or global Alpha.
@@ -302,6 +312,7 @@ def main():
         check_light_surface(widget("OpenSettings_P0"), "LightTile", visible, ui.INT(0), packed=True)
         assert "adjust" not in values(home, "Name")
         caption(home, "ResumeTitle", 0)
+        check_library_focus(widget, attribute, values, visible)
         caption(home, "LibraryNoticeText", 5)
         caption(settings, "SettingsNoticeText", 5)
         for i, title in enumerate(systems):

@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
 from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, text
 
-from ps5_menu import badge, menu_button, menu_chrome, surface
-from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, skin_layer, skin_pieces, write_art
+from ps5_menu import badge, launch_layer, library_focus, menu_button, menu_chrome, surface
+from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, launch_art, skin_layer, skin_pieces, write_art
 from ps5_wallpaper import wallpaper
 
 
@@ -31,6 +31,7 @@ MUTED = "COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM"
 SURFACE = "COLOR_GRAY_XDARK"
 ACCENT = "COLOR_VALUE_POSITIVE"
 BLACK = "COLOR_PURE_BLACK"
+SPLASH = 2  # Notice field is normally 0 or 1.
 
 def show_when(widget, path, value, op=None):
     widget[3].insert(2, ui.bind_if("Visible", path, value, op))
@@ -64,6 +65,7 @@ def page_tile(name, page, width, height, children, *, primary=False, highlighted
                  binding=ui.focus_binding() if highlighted else None),
          ui.panel("TileInterior", face, ui.FILL(m=(6, 6, 6, 6)))],
         ui.LP(width, height), ui.page_link(page),
+        binding=ui.enabled_if((ui.INT(4), SPLASH, "NOT_EQUAL")),
     )
 
 
@@ -163,8 +165,7 @@ def gameplay_canvas():
 class DigammaLayout(App):
     def _single_screen(self, pages):
         top, tree = super()._single_screen(pages)
-        # A Resume tile is conditional, so don't use it as the boot focus.
-        named(tree, "ResumeGameFocus")[3].insert(2, ui.focus_binding())
+        library_focus(tree)
 
         # The gameplay canvas spans both grid rows. Menu pages keep the SDK scrolling content.
         grid = named(tree, "GRD_Content")
@@ -181,18 +182,20 @@ class DigammaLayout(App):
         background = named(tree, "RECT_Background")
         children.insert(children.index(background) + 1, backdrop)
         children.append(canvas)
+        children.append(launch_layer(background, display, ui.INT(4), SPLASH))
         return top, tree
 
 
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.11",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.12",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="FruitBasket app audio, Options as Start and new controller settings",
+    changes="Quick Resume selected first in the library and a one-second phone splash screen",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 
-# Use the launcher artwork as the initial live picture until a game starts.
-display = app.picture(PHONE_ICON, 256, 0.5, slot="display")
+# FruitBasket restores the still when leaving Play. The launcher owns a
+# separate icon slot, so this costs no extra textures or per-open uploads.
+display = app.picture(launch_art(256), 256, slot="display")
 skin_tiles = [app.picture(art, 128, slot=f"shell{i}") for i, art in enumerate(skin_pieces("pocket-black"))]
 sky = app.picture(wallpaper(0), 128, slot="wallpaper")
 thumbnail = app.picture(Image.new("RGBA", (128, 128)), 128, slot="thumbnail")
@@ -272,8 +275,8 @@ def library_home():
     ])
     return ui.stack("LibraryHome", [
         section_title("LibraryHeading", "Cartridge library"),
-        notice("LibraryNotice"),
         resume_tile(),
+        notice("LibraryNotice"),
         *(row(f"Systems{index // 2}", system_tile(index), system_tile(index + 1))
           for index in range(0, len(SYSTEMS), 2)),
         row("LibraryActions", settings, ui.button("DIGAMMA_REFRESH", "Refresh", 252, 80, size=30, radius=18)),

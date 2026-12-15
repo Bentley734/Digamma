@@ -537,6 +537,69 @@ static void hd_skins(void)
     assert(requested == -1);
 }
 
+static void check_launch(void)
+{
+    int resume = values[1], style = values[digamma_classic ? 2 : 6];
+    assert(!audio_enabled && !pictures && !values[4]);
+    /* The host starts the app in the background, long before the first open. */
+    advance(300);
+    if (digamma_classic) {
+        classic_event(C17_HOME);
+        if (!digamma_hd_wallpaper) {
+            assert(!wallpaper_updates && values[2] == style);
+            return;
+        }
+        assert(!memcmp(last_wallpaper, launch_wallpaper, sizeof last_wallpaper));
+        advance(25);
+        assert(values[0] == -1 && values[2] == style); /* Wait for a confirmed image. */
+        wallpaper_ready = 1;
+        advance(1);
+        assert(values[2] == 16);
+        advance(249);
+        assert(values[0] == -1 && values[2] == 16 && !audio_enabled && !pictures);
+        advance(2);
+        assert(values[0] == style);
+        classic_style(style);
+        classic_event(C17_HOME);
+        advance(130); /* No acknowledgement. Fall back to the menu. */
+        classic_style(style);
+        classic_event(C17_HOME);
+        wallpaper_ready = 1;
+        advance(1);
+        assert(values[2] == 16);
+        classic_event(C17_LIBRARY);
+        classic_event(C17_HOME);
+        classic_style(style);
+    } else {
+        app_event(PHONE_EV_PAGE(0));
+        assert(!values[4]);
+        app_event(PHONE_EV_SHOWN);
+        advance(125);
+        app_event(PHONE_EV_PAGE(0)); /* A late page event cannot reset the timer. */
+        advance(124);
+        assert(values[4] == 2 && !audio_enabled && !pictures);
+        advance(2);
+        assert(!values[4]);
+        app_event(PHONE_EV_PAGE(3));
+        app_event(PHONE_EV_PAGE(0));
+        assert(!values[4]); /* Back from a shelf is not a launch. */
+        app_event(PHONE_EV_HIDDEN);
+        app_event(PHONE_EV_SHOWN);
+        assert(values[4] == 2);
+        app_event(PHONE_EV_HIDDEN);
+        assert(!values[4]);
+        app_event(PHONE_EV_PAGE(3));
+        app_event(PHONE_EV_HIDDEN);
+        app_event(PHONE_EV_SHOWN);
+        app_event(PHONE_EV_PAGE(0));
+        assert(values[4] == 2);
+        app_event(PHONE_EV_GAME);
+        assert(!values[4] && values[6] == style);
+    }
+    assert(values[1] == resume && !pictures && !audio_enabled);
+    puts("Launch timing, menu restoration and Quick Resume availability passed.");
+}
+
 static void classic_flow(void)
 {
     assert(shell_tiles == (digamma_hd ? 0x1ffu : 0u) && !values[1] && volume == 100);
@@ -793,6 +856,7 @@ int main(int argc, char **argv)
     if (digamma_classic) values[2] = 120; /* A stale Play overlay must not cover the library. */
     else values[6] = 2;
     app_init();
+    check_launch();
     if (digamma_classic) {
         if (!strcmp(mode, "compat17") || !strcmp(mode, "compat17-hd") || !strcmp(mode, "compat17-hdw"))
             classic_flow();

@@ -85,6 +85,13 @@ static struct {
     int page;
 } phone;
 
+/* The SDK can announce visibility before or after the home page. HDW also
+ * needs an acknowledgement before its menu texture is safe to display. */
+static struct {
+    enum { IDLE, WAIT_HOME, WAIT_ART, SHOW_ART } phase;
+    double until;
+} launch;
+
 static struct {
     enum digamma_system system;
     struct digamma_l1_input help;
@@ -121,14 +128,15 @@ static void mkdir_if_needed(const char *path)
  * for their original purposes. */
 static void menu_status(void)
 {
-    phone_int(0, (int)phone.settings[STYLE] + (phone.notice[0] ? STYLES : 0));
+    int status = (int)phone.settings[STYLE] + (phone.notice[0] ? STYLES : 0);
+    phone_int(0, launch.phase == SHOW_ART || launch.phase == WAIT_ART ? -1 : status);
 }
 
 static void set_notice(const char *message)
 {
     snprintf(phone.notice, sizeof phone.notice, "%s", message);
     phone_text(5, message[0] ? phone.notice : " ");
-    if (!digamma_classic) phone_int(4, message[0] != 0);
+    if (!digamma_classic) phone_int(4, launch.phase == SHOW_ART ? 2 : message[0] != 0);
     else if (phone.page == PLAY) phone_int(0, message[0] != 0);
     else if (phone.page == HOME || phone.page == SETTINGS) menu_status();
 }
@@ -225,7 +233,10 @@ static void menu_style(void)
     int style = (int)phone.settings[STYLE];
     /* Until the menu image is available, keep the native background.
      * Values 8..15 display the matching texture. Play starts at 120. */
-    if (digamma_hd_wallpaper && hdw_digamma_wallpaper_ready()) style += STYLES;
+    if (digamma_hd_wallpaper && hdw_digamma_wallpaper_ready()) {
+        if (launch.phase == SHOW_ART) style = 2 * STYLES;
+        else if (launch.phase != WAIT_ART) style += STYLES;
+    }
     phone_int(digamma_classic ? 2 : HELP_SLOT, style);
 }
 
@@ -234,6 +245,30 @@ static void set_wallpaper(void)
     if (!digamma_classic || digamma_hd_wallpaper)
         phone_picture(PIC_WALLPAPER, wallpapers[phone.settings[STYLE]], sizeof wallpapers[0]);
     menu_style();
+}
+
+static void end_launch(void)
+{
+    if (launch.phase == IDLE) return;
+    launch.phase = IDLE;
+    if (digamma_hd_wallpaper) {
+        set_wallpaper();
+        menu_status();
+    } else phone_int(4, phone.notice[0] != 0);
+}
+
+static void begin_launch(double now)
+{
+    if (digamma_hd_wallpaper) {
+        if (phone_picture(PIC_WALLPAPER, launch_wallpaper, sizeof launch_wallpaper)) return;
+        launch.phase = WAIT_ART;
+        launch.until = now + .5;
+        menu_style();
+    } else if (!digamma_classic) {
+        launch.phase = SHOW_ART;
+        launch.until = now + 1.0;
+        phone_int(4, 2);
+    }
 }
 
 static int apply_skin(void)
@@ -599,6 +634,7 @@ static const char *cartridge_at(size_t row)
 static void enter_page(int next)
 {
     int previous = phone.page;
+    if (next != HOME) end_launch();
     if (previous != PLAY || play.armed) set_notice("");
     if (previous == PLAY) suspend_play();
     play.armed = 0;
@@ -610,6 +646,8 @@ static void enter_page(int next)
     }
     if (next == HOME) {
         show_shelves();
+        if (launch.phase == WAIT_HOME && phone_now() < launch.until)
+            begin_launch(phone_now());
     } else if (next == SETTINGS) {
         select_output();
         if (!FIXED_SKINS) refresh_skins(1);
@@ -950,6 +988,11 @@ static void present_frame(double now)
 
 void app_tick(double now)
 {
+    if (launch.phase != IDLE && now >= launch.until) end_launch();
+    if (launch.phase == WAIT_ART && hdw_digamma_wallpaper_ready()) {
+        launch.phase = SHOW_ART;
+        launch.until = now + 1.0;
+    }
     select_output();
     /* phone_int coalesces unchanged values. A late ACK or a page change
      * can make the wallpaper available without a settings event. */
@@ -1129,6 +1172,10 @@ void classic_event(int event)
         switch (event) {
         case PHONE_EV_PAGE(0):
             focused_system = 0;
+            /* Compat17 has no SHOWN event. A home notification while
+             * already on Home is an open, not Back from an inner page. */
+            if (digamma_hd_wallpaper && phone.page == HOME && launch.phase == IDLE)
+                begin_launch(phone_now());
             app_event(PHONE_EV_PAGE(HOME));
             break;
         case PHONE_EV_PAGE(1):
@@ -1161,7 +1208,18 @@ void classic_event(int event)
 
 void app_event(int event)
 {
+    if (event == PHONE_EV_SHOWN && !digamma_classic) {
+        if (launch.phase != IDLE) return;
+        if (phone.page == HOME) begin_launch(phone_now());
+        else {
+            /* Reopening directly into a game should just resume it. */
+            launch.phase = WAIT_HOME;
+            launch.until = phone_now() + .25;
+        }
+        return;
+    }
     if (event == PHONE_EV_HIDDEN || event == PHONE_EV_GAME) {
+        end_launch();
         if (phone.page == PLAY) suspend_play();
         return;
     }
@@ -1182,6 +1240,7 @@ void app_event(int event)
         return;
     }
     if (event == EV_DIGAMMA_REFRESH) {
+        if (phone.page == HOME && launch.phase != IDLE) return;
         phone.focused_row = 0;
         scan_roms();
         if (phone.page == HOME) show_shelves();
