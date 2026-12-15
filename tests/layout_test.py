@@ -16,6 +16,19 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_picker(button, active, state, visible):
+    """Exactly one visible title and ring, in the same order as the saved index."""
+    from phonekit.game import kid, named, text
+
+    titles = ("Match theme", "iPhone", "iPhone Dark", "Liquid Glass", "Liquid Glass Dark",
+              "Golden Hour", "Vice Pink", "Golden Hour Dark", "Vice Pink Dark")
+    shown = visible(button, state)
+    assert {n for n in shown if n.startswith("IconChoice")} == {f"IconChoice{active}"}
+    assert {"IconHeading", "IconRing", "IconName", "IconGrid", "AutoLabel"} <= shown
+    row = named([button], f"IconChoice{active}")
+    assert text(kid(named([row], "IconName"), "RawText")) == titles[active]
+
+
 def check_library_focus(widget, attribute, values, visible):
     """The first visible action takes focus on entry, with or without a checkpoint."""
     from phonekit import ui
@@ -73,25 +86,19 @@ def check_light_surface(button, name, visible, field, *, packed=False):
         assert (name in shown) == (value % 8 in (0, 4)), (text(kid(button, "Name")), value)
 
 
-def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview=False):
+def check_skin_grid(widget, geometry, prefix, *, preview=False):
     """The original tiles stay at native positions. Only their backing images overlap."""
     import numpy as np
     from phonekit import ui
     from phonekit.game import kid, kids, text
 
-    if legacy:
-        cols, ys, width, height = 2, (768,), 432, 768
-    elif sp:
-        cols, ys, width, height = 2, (0, 378, 729, 1107), 432, 432
-    else:
-        cols, ys, width, height = 3, (672, 960, 1248), 288, 288
+    cols, ys, width, height = 3, (672, 960, 1248), 288, 288
     left, offset, divisor = (564, 8, 6) if preview else (0, 0, 1)
     deck = "Deck" + prefix
     group = widget(deck)
-    links = kids(kid(kid(group, "BindingSet"), "LinkRequests"), "Item")
-    link, = (item for item in links if text(kid(kid(item, "MemberPath"), "Path")) == "Alpha")
-    assert text(kid(kid(link, "MemberPath"), "Path")) == "Alpha"
-    assert text(kid(kid(link, "BindingSetup"), "Path")) == ui.INT(2)
+    # A hidden alternate deck can still paint on console. Check the raw
+    # tree before applying opacity, and require a single unbound arrangement.
+    assert not kids(group, "BindingSet")
     order = [text(kid(node, "Name")) for node in kids(kid(group, "Children"), "Item")]
     foreground, backing = [], []
 
@@ -107,6 +114,8 @@ def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview
         assert not kids(node, "BindingSet"), name
         return text(kid(node, "TiledTextureId"))
 
+    lid = prefix + "Lid"
+    keys = {check_tile(lid, (left, offset, 864 / divisor, 696 / divisor))}
     for row, top in enumerate(ys):
         for col in range(cols):
             name = f"{prefix}{row * cols + col}"
@@ -114,18 +123,15 @@ def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview
             x, y = left + width * col / divisor, offset + top / divisor
             w, h = width / divisor, height / divisor
             key = check_tile(name, (x, y, w, h))
-            if cols == 2:
-                if col:
-                    continue
-                box = (x, y, w + 4, h)
-            else:
-                if row != 1 and col != 1:
-                    continue
-                dx, dy = (4 if col == 1 else 0), (4 if row == 1 else 0)
-                box = (x - dx, y - dy, w + 2 * dx, h + 2 * dy)
+            assert key not in keys
+            keys.add(key)
+            if row != 1 and col != 1:
+                continue
+            dx, dy = (4 if col == 1 else 0), (4 if row == 1 else 0)
+            box = (x - dx, y - dy, w + 2 * dx, h + 2 * dy)
             backing.append("Under" + name)
             assert check_tile(backing[-1], box) == key, name
-    assert order == backing + foreground, (deck, order)
+    assert order == [lid] + backing + foreground, (deck, order)
 
     # At fractional pixel offsets, inward rounding can expose one-pixel cracks
     # even where two exact edges meet. Check the complete deck, including joins
@@ -135,9 +141,9 @@ def check_skin_grid(widget, geometry, prefix, *, sp=False, legacy=False, preview
             return (slice(math.ceil(y * scale + .3), math.floor((y + h) * scale + .3)),
                     slice(math.ceil(x * scale + .7), math.floor((x + w) * scale + .7)))
 
-        area = bounds(left, offset + ys[0] / divisor, 864 / divisor, (1536 - ys[0]) / divisor)
+        area = bounds(left, offset, 864 / divisor, 1536 / divisor)
         covered = np.zeros((area[0].stop, area[1].stop), dtype=bool)
-        for name in foreground:
+        for name in [lid] + foreground:
             covered[bounds(*geometry(widget(name)))] = True
         assert not covered[area].all(), (deck, scale, "missing seam test case")
         for name in backing:
@@ -221,14 +227,15 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.12"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.17"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
         assert (target / "icon.bc7").stat().st_size == 16384
         pictures = (target / "pictures.h").read_text(encoding="ascii")
-        # Unlike compat17 the live still is independent of the launcher.
-        source_icon = str(ROOT / "icon.png")
+        # Both static SDK icons must encode the original Vice Pink artwork.
+        from PIL import Image
+        source_icon = Image.frombytes("RGBA", (256, 256), (ROOT / "assets/pc-icons/vice-pink.rgba").read_bytes())
         # Match FruitBasket's visible diameter, even if a source has transparent margins.
         listing = picture.load_rgba(source_icon, 128, 128, 0.22)
         tile = picture.load_rgba(source_icon, 256, 256, 0.5)
@@ -237,31 +244,57 @@ def main():
             assert image[mid, :, 3].min() >= 128 and image[:, mid, 3].min() >= 128
         assert (target / "icon.bc7").read_bytes() == picture.bc7(listing)
         launcher = picture.bc7(tile)
-        from PIL import Image
-        with Image.open(ROOT / "pc/vodka/splash.jpeg") as art:
+        with Image.open(ROOT / "assets/pc-intro/iphone.png") as art:
             portrait = art.convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
             splash = picture.bc7(picture.load_rgba(portrait, 256, 256))
-        for slot, expected in ((0, splash), (12, launcher)):
+        for slot, expected in ((0, splash), (14, launcher)):
             pixels = re.search(rf"PIC{slot}\[65536\] = \{{([\d,]+)\}};", pictures)
             assert pixels and bytes(map(int, pixels[1].split(","))) == expected
         assert "#define APP_ICON_GLYPH " in pictures
         picture_table = next(line for line in pictures.splitlines() if "APP_PICS[" in line)
-        assert "APP_PICS[13]" in picture_table
-        assert picture_table.endswith("{0x0000000000000000ull, 256, 256, 0x62, 65536, PIC12}};")
+        assert "static const struct app_pic APP_PICS[15]" in picture_table
+        assert picture_table.endswith("{0x0000000000000000ull, 256, 256, 0x62, 65536, PIC14}};")
 
         def widget(name):
             return named(tree, name)
 
         # Match the actual texture used in the RBF to the SDK's generated picture table.
-        slots = ("DISPLAY", *(f"SHELL{i}" for i in range(9)), "WALLPAPER", "THUMBNAIL")
-        images = ("FitSP", *(f"Shell{i}" for i in range(9)), "MenuWallpaper", "SlotImage")
+        slots = ("DISPLAY", *(f"SHELL{i}" for i in range(9)), "WALLPAPER", "THUMBNAIL", "ICONS", "LID")
+        images = ("FitSP", *(f"Shell{i}" for i in range(9)), "MenuWallpaper", "SlotImage", "IconGrid", "ShellLid")
         assert len({texture(widget(name)) for name in images}) == len(images)
         for index, (slot, name) in enumerate(zip(slots, images)):
             assert f"#define PIC_{slot} {index}" in header
             key = picture.key(texture(widget(name)))
-            side = 256 if index == 0 else 128
+            side = 256 if slot in ("DISPLAY", "LID") else 128
             assert f"0x{key:016x}ull, {side}, {side}, 0x62, {side**2}, PIC{index}" in picture_table
+        # Returning to a non-SP skin restores this exact registered black still.
+        pixels = re.search(r"PIC13\[65536\] = \{([\d,]+)\};", pictures)
+        black = picture.load_rgba(Image.new("RGBA", (256, 256), "black"), 256, 256)
+        assert pixels and bytes(map(int, pixels[1].split(","))) == picture.bc7(black)
         art = (target / "ps5_art.h").read_text(encoding="utf-8")
+
+        def packed_art(name):
+            body = art.split(name + "[][65536] = {", 1)[1].split("};", 1)[0]
+            rows = re.findall(r"\{([^{}]+)\}", body)
+            assert len(rows) == 8
+            return [bytes(map(int, row.split(","))) for row in rows]
+
+        icons = packed_art("launcher_icons")
+        screens = packed_art("launch_displays")
+        atlas = Image.new("RGBA", (128, 128))
+        for index, style in enumerate(("iphone", "iphone-dark", "liquid-glass", "liquid-glass-dark",
+                                       "golden-hour", "vice-pink", "golden-hour-dark", "vice-pink-dark")):
+            raw = (ROOT / "assets/pc-icons" / (style + ".rgba")).read_bytes()
+            icon = Image.frombytes("RGBA", (256, 256), raw)
+            assert icons[index] == picture.bc7(picture.load_rgba(icon, 256, 256, 0.5))
+            cell = index + 1
+            atlas.paste(icon.resize((34, 34), Image.Resampling.LANCZOS),
+                        (5 + cell % 3 * 42, 5 + cell // 3 * 42))
+            with Image.open(ROOT / "assets/pc-intro" / (style + ".png")) as image:
+                portrait = image.convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
+            assert screens[index] == picture.bc7(picture.load_rgba(portrait, 256, 256))
+        pixels = re.search(r"PIC12\[16384\] = \{([\d,]+)\};", pictures)
+        assert pixels and bytes(map(int, pixels[1].split(","))) == picture.bc7(picture.load_rgba(atlas, 128, 128))
         names = re.findall(r'"([^"]+)"', art.split("};", 1)[0])
         assert len(names) == len(set(names)) == 17
         assert names[:3] == ["Pocket Black", "Atomic Pink", "Plain"]
@@ -289,12 +322,19 @@ def main():
         assert not find(tree, lambda node: node[1] == "HashParameter" and text(node) == "PAGE_UP")
         assert not values(canvas, "HashParameter") and "focusable" not in values(canvas, "Name")
         assert not visible(canvas, {ui.PAGE(): 0, ui.INT(2): 105, ui.INT(6): 2})
-        decks = {"Themed": check_skin_grid(widget, geometry, "Shell"),
-                 "SP": check_skin_grid(widget, geometry, "ShellSP", sp=True),
-                 "Plain": set()}
-        assert not visible(widget("DeckShell"), {}) and not visible(widget("DeckShellSP"), {})
-        for i in range(8):
-            assert texture(widget(f"ShellSP{i}")) == texture(widget(f"Shell{i}"))
+        deck = check_skin_grid(widget, geometry, "Shell")
+        # Examine *every* reference, even beneath Alpha=0 or Visible=false.
+        # A second grid here was drawing Pocket Black in SP positions on PS5.
+        for prefix, parent in (("Shell", canvas), ("SkinPreview", widget("SkinPreview"))):
+            for i in [*range(9), "Lid"]:
+                tile = texture(widget(f"Shell{i}"))
+                refs = find([parent], lambda n: n[1] == "Item" and kids(n, "TiledTextureId")
+                            and texture(n) == tile)
+                expected = [f"{prefix}{i}"]
+                if i in (1, 3, 4, 5, 7):
+                    expected.insert(0, f"Under{prefix}{i}")
+                assert [text(kid(n, "Name")) for n in refs] == expected
+        assert not any("ShellSP" in name or "SkinPreviewSP" in name for name in values(grid, "Name"))
 
         # The frame is centered in a transparent square. Its visible pixels must
         # land in the right panel even where the square extends off the screen.
@@ -305,7 +345,7 @@ def main():
             for scale in (0, *scales, 5):
                 shown = visible(canvas, {ui.PAGE(): 1, ui.INT(2): base + scale, ui.INT(6): 0})
                 assert "GameplayBlack" in shown
-                expected = decks[group].copy()
+                expected = deck.copy()
                 if scale:
                     name = f"Fit{group}" if scale == 5 else f"Integer{group}{scale}"
                     expected.add(name)
@@ -328,7 +368,12 @@ def main():
                            ("SlotInformation", 1), ("ToolActions", 4)):
             caption(canvas, name, slot)
         assert texture(widget("ToolsSky")) == texture(wallpaper)
+        # The phone centers raw-width widgets with stretch alignment, even
+        # with an explicit left margin. Check the actual horizontal anchors.
+        for name in ("SlotImage", "SlotInformation", "ToolsPreview"):
+            assert text(kid(kid(widget(name), "LayoutParams"), "horizontalAlignment")) == "HALIGN_LEFT", name
         assert geometry(widget("SlotImage"))[2:] == (316, 316)
+        assert sum(geometry(widget("SlotImage"))[::2]) <= geometry(widget("SlotInformation"))[0]
         for meter in ("ToolsVolume", "METER_Volume"):
             assert values(widget(meter), "Path") == ["Value", ui.INT(5), "Maximum", ui.INT(1)]
 
@@ -341,6 +386,12 @@ def main():
         for i, slot in enumerate((6, 7, 8, 9, 2, 3)):
             row = widget(f"Tool{i}")
             caption(row, "ToolLabel", slot)
+            for name in ("ToolMark", "ToolTitle", "ToolLabel"):
+                params = kid(named([row], name), "LayoutParams")
+                assert text(kid(params, "horizontalAlignment")) == "HALIGN_LEFT"
+            marker = geometry(named([row], "ToolMark"))
+            title = geometry(named([row], "ToolTitle"))
+            assert marker[0] + marker[2] < title[0]
             for cursor in range(6):
                 shown = visible(row, {ui.INT(0): cursor})
                 assert ("ToolMark" in shown) == ("ToolFocus" in shown) == (cursor == i)
@@ -354,7 +405,8 @@ def main():
             assert ("SV_Options_P2" in shown) == (2 <= page <= 7)
             assert ("SV_Options_P8" in shown) == (page == 8)
         assert values(home, "HashParameter") == [*(f"PAGE_{n}" for n in range(1, 9)), "DIGAMMA_REFRESH"]
-        assert values(widget("ResumeGame_P0"), "RawText") == ["Quick Resume"]
+        assert values(widget("ResumeTitle"), "RawText") == ["Quick Resume"]
+        caption(widget("ResumeGame_P0"), "ResumeGameName", 7)
         check_library_focus(widget, attribute, values, visible)
         assert values(widget("OpenSettings_P0"), "HashParameter") == ["PAGE_8"]
         check_light_surface(widget("OpenSettings_P0"), "LightTile", visible, ui.INT(6))
@@ -385,8 +437,9 @@ def main():
             shown = visible(library, {ui.PAGE(): 2, ui.INT(0): count})
             expected = {f"BTN_DIGAMMA_{event}_P2" for event in carts[:count]}
             assert {n for n in shown if n.startswith("BTN_DIGAMMA_CART")} == expected
+            assert ("PlayGuide" in shown) == bool(count)
 
-        options = (("STYLE", 7), ("THEME", 0), ("SCALING", 1), ("OUTPUT", 2),
+        options = (("STYLE", 7), ("ICON", None), ("THEME", 0), ("SCALING", 1), ("OUTPUT", 2),
                    ("BUTTONS", 3), ("SPEED", 8), ("FAST_KEY", 6), ("AUDIO", 4), ("VOLUME", 9))
         events = ["REFRESH", "PREV", "NEXT", *carts, *(event for event, _ in options)]
         assert re.findall(r"\bEV_DIGAMMA_([A-Z0-9_]+)", header) == events
@@ -397,8 +450,15 @@ def main():
         for event, slot in options:
             volume = event == "VOLUME"
             button = widget("BTN_Volume_P8" if volume else f"BTN_DIGAMMA_{event}_P8")
-            caption(button, "TXT_Volume" if volume else "SettingValue", slot)
-            if not volume:
+            if event == "ICON":
+                assert geometry(named([button], "IconGrid")) == (517, 5, 192, 192)
+                for i in range(9):
+                    check_picker(button, i, {ui.INT(0): i}, visible)
+                    choice = named([button], f"IconChoice{i}")
+                    assert geometry(named([choice], "IconRing")) == (520 + i % 3 * 63, 8 + i // 3 * 63, 60, 60)
+            else:
+                caption(button, "TXT_Volume" if volume else "SettingValue", slot)
+            if not volume and event != "ICON":
                 check_light_surface(button, "LightSetting", visible, ui.INT(6))
             # A focusable outside a navigable group can be skipped by the D-pad.
             group = widget(f"Nav_DIGAMMA_{event}_P8")
@@ -411,15 +471,11 @@ def main():
             assert {"focusable", "selectable", "adjust"} <= set(values(button, "Name"))
             assert values(button, "HashParameter") == ["DIGAMMA_" + event] * 2
         preview = widget("SkinPreview")
-        for prefix, count, shape in (("", 9, 1), ("SP", 8, 2)):
-            tiles = check_skin_grid(widget, geometry, "SkinPreview" + prefix, sp=bool(prefix), preview=True)
-            for value in (0, 1, 2):
-                shown = visible(preview, {ui.INT(2): value})
-                assert shown & tiles == (tiles if value == shape else set())
-            for i in range(count):
-                name = f"SkinPreview{prefix}{i}"
-                art = widget(f"Shell{prefix}{i}")
-                assert texture(widget(name)) == texture(art)
+        tiles = check_skin_grid(widget, geometry, "SkinPreview", preview=True)
+        for value in (0, 1, 2):
+            assert visible(preview, {ui.INT(2): value}) & tiles == tiles
+        for i in [*range(9), "Lid"]:
+            assert texture(widget(f"SkinPreview{i}")) == texture(widget(f"Shell{i}"))
 
     print("Digamma PS5 layout checks passed for gameplay, artwork, game tools, menus and settings.")
 

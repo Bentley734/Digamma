@@ -18,8 +18,8 @@ def main():
     builder = PCBuild()
     library = builder.cores()
 
-    def executable(name, *sources, extra=()):
-        objects = [builder.compile(s, (*flags, *extra)) for s in sources]
+    def executable(name, *sources):
+        objects = [builder.compile(s, flags) for s in sources]
         return builder.link(out / f"{name}.exe", [*objects, library])
 
     run(executable("runtime", "tests/ps5_runtime_test.c"))
@@ -33,7 +33,24 @@ def main():
         run(states, roms, scratch)
 
     player = executable("player", "app.c", "ps5_states.c", "ps5_skins.c",
-                        "tests/presentation_sync.c", "tests/app_flow_test.c", extra=("-DDIGAMMA_DUAL",))
+                        "tests/presentation_sync.c", "tests/app_flow_test.c")
+    with TemporaryDirectory(dir=out) as scratch:
+        (Path(scratch) / "volume").write_text("20")
+        icon = Path(scratch) / "app-icon"
+        menu = Path(scratch) / "menu-style"
+        for style in range(8):
+            # The first run defaults to Match theme. Every later launch reads
+            # the icon saved by the previous process, including wraparound.
+            for choice in range(9):
+                menu.write_text(str(style))
+                run(player, scratch, f"cold-art-{style}-{choice}")
+                assert icon.read_text() == str((choice + 1) % 9)
+                assert menu.read_text() == str((style + 1) % 8)
+        for invalid in ("9", "bad"):
+            menu.write_text("5")
+            icon.write_text(invalid)
+            run(player, scratch, "cold-art-5-0")
+        print("All 72 Digamma icon and splash choices passed startup, menu changes and exit.")
     for old_profile in (2, 3):
         with TemporaryDirectory(dir=out) as scratch:
             shutil.copytree(roms, Path(scratch) / "roms")
@@ -44,22 +61,6 @@ def main():
         shutil.copytree(roms, Path(scratch) / "roms")
         run(player, scratch)
         run(player, scratch, "restart")
-        run(player, scratch, "compat17-from-upstream")
-        run(player, scratch, "compat17-hd-from-upstream")
-        run(player, scratch, "compat17-hdw-from-upstream")
-    for host in ("compat17", "compat17-hd", "compat17-hdw"):
-        with TemporaryDirectory(dir=out) as scratch:
-            cabinet = Path(shutil.copytree(roms, Path(scratch) / "roms"))
-            demo = next((cabinet / "GB").glob("*.gb"))
-            for n in range(5):
-                shutil.copyfile(demo, cabinet / "GB" / f"Page test {n}.gb")
-            skins = Path(scratch) / "skins"
-            skins.mkdir()
-            shutil.copyfile(ROOT / "assets/pikachu.png", skins / "Custom panel.PNG")
-            shutil.copyfile(ROOT / "assets/rayquaza-sp.png", skins / "Custom SP.png")
-            run(player, scratch, host)
-            run(player, scratch, f"{host}-restart")
-            run(player, scratch, f"upstream-from-{host}")
 
 
 if __name__ == "__main__":

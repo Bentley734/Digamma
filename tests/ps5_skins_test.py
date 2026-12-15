@@ -18,18 +18,19 @@ DRIVER = r"""
 #include <stdlib.h>
 #include <string.h>
 
-static uint8_t tiles[PS5_SKIN_TILES][16384];
+static uint8_t tiles[PS5_SKIN_TILES][16384], lid[65536];
 
 static void check(const char *name, int expected, const char *output)
 {
     int index = ps5_skin_find(name);
     assert(index >= 0 && !strcmp(name, ps5_skin_name(index)));
-    int actual = ps5_skin_decode(index, tiles);
+    int actual = ps5_skin_decode(index, tiles, lid);
     if (actual != expected) fprintf(stderr, "%s: expected %d, got %d\n", name, expected, actual);
     assert(actual == expected);
     if (output) {
         FILE *file = fopen(output, "wb");
-        assert(file && fwrite(tiles, sizeof tiles, 1, file) == 1 && !fclose(file));
+        assert(file && fwrite(tiles, sizeof tiles, 1, file) == 1);
+        assert(fwrite(lid, sizeof lid, 1, file) == 1 && !fclose(file));
     }
 }
 
@@ -38,13 +39,15 @@ int main(int argc, char **argv)
     assert(argc == 2);
     ps5_skins_init(".");
     int n = atoi(argv[1]);
-    assert(ps5_skins_count() == n + 5 && !ps5_skins_scan());
+    assert(ps5_skins_count() == n + 6 && !ps5_skins_scan());
     assert(ps5_skin_find("a panel") == 0 && ps5_skin_find("missing") == -1);
-    assert(ps5_skin_decode(-1, tiles) == -1 && ps5_skin_decode(n + 5, tiles) == -1);
-    check("a panel", 0, "panel.bc7");
-    check("tall", 0, "tall.bc7");
+    assert(ps5_skin_decode(-1, tiles, lid) == -1 && ps5_skin_decode(n + 6, tiles, lid) == -1);
+    assert(ps5_skin_decode(0, tiles, NULL) == -1 && ps5_skin_decode(0, NULL, lid) == -1);
     check("Shell", 1, "shell.bc7");
     check("window", 1, "window.bc7");
+    check("stripes", 1, "stripes.bc7");
+    check("a panel", 0, "panel.bc7");
+    check("tall", 0, "tall.bc7");
     check("unsupported", -1, NULL);
     for (int i = 0; i < n; ++i) {
         char name[64];
@@ -60,7 +63,7 @@ int main(int argc, char **argv)
     assert(ps5_skins_scan() && !ps5_skins_scan() && ps5_skin_find("a panel") < 0);
     check("00 Test", 0, NULL);
     assert(!rename("skins/00 Test.PNG", "gone.png"));
-    assert(ps5_skin_decode(0, tiles) == -1);
+    assert(ps5_skin_decode(0, tiles, lid) == -1);
     assert(ps5_skins_scan() && ps5_skin_find("00 Test") == -1);
 }
 """
@@ -75,36 +78,31 @@ def main():
     import numpy as np
     from phonekit.picture import bc7, decode_bc7_mode6
     sys.path.insert(0, str(ROOT))
-    from theme_art import SKINS, compat_skin_pieces, lower_panel, skin_pieces
+    from theme_art import SKINS, lower_panel, skin_lid, skin_pieces, sp_artwork
 
     # Backing pictures reuse existing slots. The originals must still hold
     # *every* source column and row, including those beside each join.
-    def stitch(tiles, cols):
-        return np.vstack([np.hstack([np.asarray(t) for t in tiles[i:i+cols]])
-                          for i in range(0, len(tiles), cols)])
-
-    def stitch_sp(tiles):
-        assert tiles[8][:, :, :3].max() <= 1
-        sp = np.empty((456, 256, 4), dtype=np.uint8)
-        end = 0
-        for i, top in enumerate((0, 112, 216, 328)):
-            pair = np.hstack(tiles[2*i:2*i+2])
-            assert np.array_equal(sp[top:end], pair[:end-top])
-            end = top + 128
-            sp[top:end] = pair
-        return sp
+    def stitch(tiles):
+        assert len(tiles) == 9
+        return np.vstack([np.hstack([np.asarray(t) for t in tiles[i:i+3]])
+                          for i in (0, 3, 6)])
 
     for label, source in SKINS:
+        panel = stitch(skin_pieces(source))
+        lid = np.asarray(skin_lid(source))
+        assert panel.shape == (384, 384, 4) and lid.shape == (256, 256, 4), label
         if source == "rayquaza-sp":
-            sp = stitch_sp([decode_bc7_mode6(bc7(np.asarray(t)), 32, 32) for t in skin_pieces(source)])
-            assert sp[32:162, 31:225, :3].max() <= 12
-        elif source:
-            panel = stitch(skin_pieces(source), 3)
-            assert np.array_equal(panel, np.asarray(lower_panel(source, (384, 384)))), label
-    for source in ("pocket-black", "atomic-purple"):
-        original = lower_panel(source, (256, 228)).resize((256, 128), Image.Resampling.LANCZOS)
-        assert np.array_equal(stitch(compat_skin_pieces(source), 2), np.asarray(original)), source
-
+            shell = sp_artwork()
+            for actual, box in ((lid, (0, 0, 864, 696)), (panel, (0, 672, 864, 1536))):
+                expected = shell.crop(box).resize(actual.shape[:2], Image.Resampling.LANCZOS)
+                assert np.array_equal(actual, np.asarray(expected)), label
+            assert decode_bc7_mode6(bc7(lid), 64, 64)[39:202, 30:226, :3].max() <= 12
+        else:
+            assert lid[:, :, :3].max() == 0 and lid[:, :, 3].min() == 255
+            if source:
+                assert np.array_equal(panel, np.asarray(lower_panel(source, (384, 384)))), label
+            else:
+                assert panel[:, :, :3].max() == 0 and panel[:, :, 3].min() == 255
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         skins = work / "skins"
@@ -125,6 +123,14 @@ def main():
         shell = Image.new("RGBA", (240, 420), (0, 128, 0, 255))
         shell.paste((0, 0, 0, 0), (40, 25, 200, 135))
         shell.save(skins / "window.PNG")
+        # A shell in phone units. The white hinge must reach both sides of
+        # the split, and individual texels at x=127 and y=256 must survive.
+        shell = Image.new("RGBA", (800, 1536), (0, 128, 0, 255))
+        shell.paste((0, 0, 0, 0), (70, 108, 730, 548))
+        shell.paste("white", (0, 672, 800, 696))
+        shell.paste("white", (254, 700, 256, 1536))
+        shell.paste("white", (0, 1248, 800, 1250))
+        shell.save(skins / "stripes.png")
         shutil.copyfile(ROOT / "assets/rayquaza-sp.png", skins / "Shell.pNg")
         shutil.copyfile(skins / "Shell.pNg", work / "incoming.png")
         panels = [p for p in (ROOT / "assets").glob("*.png") if p.stem != "rayquaza-sp"]
@@ -137,13 +143,15 @@ def main():
         subprocess.run([args.cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", ROOT,
                         driver, ROOT / "ps5_skins.c", ROOT / "frame.c", "-lm", "-o", binary], check=True)
         subprocess.run([binary, str(len(panels))], check=True, cwd=work)
-        for name in ("panel", "tall", "shell", "window"):
+        for name in ("panel", "tall", "shell", "window", "stripes"):
             data = (work / (name + ".bc7")).read_bytes()
-            assert len(data) == 9 * 16384
-            tiles = [decode_bc7_mode6(data[i:i+16384], 32, 32) for i in range(0, len(data), 16384)]
+            assert len(data) == 9 * 16384 + 65536
+            lid = decode_bc7_mode6(data[-65536:], 64, 64)
+            panel = stitch([decode_bc7_mode6(data[i:i+16384], 32, 32) for i in range(0, 9*16384, 16384)])
+            assert panel.shape == (384, 384, 4)
+            assert panel[:, :, 3].min() >= 254 and lid[:, :, 3].min() >= 254, name
             if name in ("panel", "tall"):
-                panel = stitch(tiles, 3)
-                assert panel.shape == (384, 384, 4)
+                assert lid[:, :, :3].max() <= 1
                 assert panel[:48, :, :3].max() <= 1
                 if name == "tall":
                     assert panel[48:, 24:360, :3].min() >= 254
@@ -154,13 +162,17 @@ def main():
                     assert panel[48:252, 126, 1].max() <= 1 and panel[48:252, 128, 1].max() <= 1
                     assert panel[256, 128:, :3].min() >= 254 and panel[257, 128:, 1].max() <= 1
             else:
-                sp = stitch_sp(tiles)
-                assert sp[32:163, 30:226, :3].max() <= 12, name
-                assert sp[80, 16, 1] >= 60 and sp[340, 108, 1] >= 50, name
+                assert lid[39:202, 30:226, :3].max() <= 12, name
+                assert lid[80, 16, 1] >= 60 and panel[211, 162, 1] >= 50, name
                 if name == "window":
-                    assert sp[31, 128, 1] >= 120 and sp[163, 128, 1] >= 120
-                    assert sp[80, 29, 1] >= 120 and sp[80, 226, 1] >= 120
-        print(f"PS5 PNG loader passed for {len(panels)} lower panels, 384x384 controls, 256x456 SP, "
+                    assert lid[38, 128, 1] >= 120 and lid[202, 128, 1] >= 120
+                    assert lid[80, 29, 1] >= 120 and lid[80, 226, 1] >= 120
+                if name == "stripes":
+                    assert lid[248:, 12:244, 0].min() >= 254 and lid[246, 128, 0] <= 1
+                    assert panel[:10, 16:368, 0].min() >= 254 and panel[11, 192, 0] <= 1
+                    assert panel[16:, 127, 0].min() >= 254 and panel[16:256, 126, 0].max() <= 1
+                    assert panel[256, 16:368, 0].min() >= 254 and panel[257, 128:368, 0].max() <= 1
+        print(f"PS5 PNG loader passed for {len(panels)} lower panels, 384x384 controls, 256x256 lid, "
               "discovery, replacement, invalid files, BC7 order and LCD alignment.")
 
 

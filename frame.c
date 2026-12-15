@@ -93,19 +93,29 @@ static uint32_t swz(uint32_t x, uint32_t y) {
            ((y >> 4 & 1) << 10) | ((y >> 5 & 1) << 11);
 }
 
-void digamma_encode_tile(const uint8_t *rgba, uint8_t *out)
+/* Static artwork can be encoded on the app thread without touching the
+ * renderer's block cache. Each 64px square holds 16 x 16 swizzled blocks. */
+static void encode_picture(const uint8_t *rgba, uint8_t *out, unsigned side)
 {
-    /* Same 16 x 16-block swizzle as the live picture, two tiles per row.
-     * Bypass the live encoder's cache, which belongs to the render thread. */
-    for (unsigned y = 0; y < 32; ++y) {
-        for (unsigned x = 0; x < 32; ++x) {
+    for (unsigned y = 0; y < side / 4; ++y) {
+        for (unsigned x = 0; x < side / 4; ++x) {
             uint8_t block[16][4];
             for (unsigned row = 0; row < 4; ++row)
-                memcpy(&block[row * 4], rgba + ((y * 4 + row) * 128 + x * 4) * 4, 16);
-            unsigned tile = (y / 16) * 2 + x / 16;
+                memcpy(&block[row * 4], rgba + ((y * 4 + row) * side + x * 4) * 4, 16);
+            unsigned tile = (y / 16) * (side / 64) + x / 16;
             bc7_block(block, out + (tile * 256 + swz(x % 16, y % 16)) * 16);
         }
     }
+}
+
+void digamma_encode_tile(const uint8_t *rgba, uint8_t *out)
+{
+    encode_picture(rgba, out, 128);
+}
+
+void digamma_encode_lid(const uint8_t *rgba, uint8_t *out)
+{
+    encode_picture(rgba, out, 256);
 }
 
 enum { BLOCK_CACHE_SIZE = 4096 };

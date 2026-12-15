@@ -29,9 +29,9 @@ enum { MAX_FILE = 32 * 1024 * 1024, MAX_PIXELS = 16 * 1024 * 1024 };
 #include "vendor/stb_image.h"
 
 /* Reserve the first 17 one-byte indices for the bundled artwork. */
-enum { MAX_CUSTOM = 256 - 17, SIDE = 128, PANEL = 3 * SIDE, PANEL_LIMIT = 336,
-       SP_WIDTH = 2 * SIDE, SP_HEIGHT = 456 };
-_Static_assert(PANEL * PANEL >= SP_WIDTH * SP_HEIGHT, "Both layouts must fit in the panel buffer");
+enum { MAX_CUSTOM = 256 - 17, SIDE = 128, PANEL = 3 * SIDE, PANEL_LIMIT = 336, LID = 256,
+       LCD_BOTTOM = 548, PANEL_TOP = 672, LID_BOTTOM = 696, PHONE_HEIGHT = 1536 };
+_Static_assert(PS5_SKIN_TILES == 9, "A single 3 by 3 grid holds every controller");
 struct skin {
     char name[256], suffix[5];
     uint32_t size;
@@ -272,7 +272,7 @@ static void scale_rect(uint8_t *texture, int pitch, const uint8_t *image, int st
     }
 }
 
-static int normalize(uint8_t *texture, const uint8_t *image, int width, int height)
+static int normalize(uint8_t *panel, uint8_t *lid, const uint8_t *image, int width, int height)
 {
     struct rect ink = ink_bounds(image, width, height);
     if (ink.w < 16 || ink.h < 16) return -1;
@@ -285,29 +285,41 @@ static int normalize(uint8_t *texture, const uint8_t *image, int width, int heig
             rows = PANEL_LIMIT;
             cols = (width * rows + ink.h / 2) / ink.h;
         }
-        scale_rect(texture, PANEL, image, width, (struct rect){0, ink.y, width, ink.h},
+        scale_rect(panel, PANEL, image, width, (struct rect){0, ink.y, width, ink.h},
                    (struct rect){(PANEL - cols) / 2, PANEL - rows, cols, rows});
         return 0;
     }
     struct rect lcd;
     if (!find_lcd(image, width, ink, &lcd)) return -1;
     const int x[] = {ink.x, lcd.x, lcd.x + lcd.w, ink.x + ink.w};
-    const int y[] = {ink.y, lcd.y, lcd.y + lcd.h, ink.y + ink.h};
+    /* The two pictures overlap for 24 phone units at the hinge. Sample the
+     * same strip of source artwork twice so the lid extends behind the panel. */
+    int bottom = ink.y + ink.h, edge = lcd.y + lcd.h;
+    int span = bottom - edge;
+    int panel_top = edge + span * (PANEL_TOP - LCD_BOTTOM) / (PHONE_HEIGHT - LCD_BOTTOM);
+    int lid_end = bottom - span * (PHONE_HEIGHT - LID_BOTTOM) / (PHONE_HEIGHT - LCD_BOTTOM);
+    const int y[] = {ink.y, lcd.y, edge, lid_end};
     /* 864x1536 phone: shell x=32..832, LCD x=102..762 and y=108..548.
-     * Round the aperture outward to keep its edges clear of artwork. */
-    static const int tx[] = {9, 30, 226, 247}, ty[] = {0, 32, 163, SP_HEIGHT};
-    for (int j = 0; j < 3; ++j)
-        for (int i = 0; i < 3; ++i) {
+     * Round the aperture outward in the lid's 864x696 display rectangle. */
+    static const int tx[] = {9, 30, 226, 247}, ty[] = {0, 39, 202, LID};
+    static const int px[] = {14, 45, 339, 370};
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
             if (i == 1 && j == 1) continue;
-            scale_rect(texture, SP_WIDTH, image, width, (struct rect){x[i], y[j], x[i+1]-x[i], y[j+1]-y[j]},
+            scale_rect(lid, LID, image, width,
+                       (struct rect){x[i], y[j], x[i+1]-x[i], y[j+1]-y[j]},
                        (struct rect){tx[i], ty[j], tx[i+1]-tx[i], ty[j+1]-ty[j]});
         }
+        scale_rect(panel, PANEL, image, width,
+                   (struct rect){x[i], panel_top, x[i+1]-x[i], bottom-panel_top},
+                   (struct rect){px[i], 0, px[i+1]-px[i], PANEL});
+    }
     return 1;
 }
 
-int ps5_skin_decode(int index, uint8_t tiles[PS5_SKIN_TILES][16384])
+int ps5_skin_decode(int index, uint8_t tiles[PS5_SKIN_TILES][16384], uint8_t lid[65536])
 {
-    if (index < 0 || index >= count || !tiles || !regular_directory()) return -1;
+    if (index < 0 || index >= count || !tiles || !lid || !regular_directory()) return -1;
     char path[DIGAMMA_PATH_CAP];
     struct skin check;
     if (!file_path(path, &skins[index]) || !metadata(path, &check)) return -1;
@@ -317,23 +329,20 @@ int ps5_skin_decode(int index, uint8_t tiles[PS5_SKIN_TILES][16384])
     uint8_t *image = readable(input) ? stbi_load_from_file(input, &w, &h, &channels, 4) : NULL;
     fclose(input);
     if (!image) return -1;
-    /* Keep one tile of contiguous encoder scratch off the app thread's stack. */
-    uint8_t *texture = calloc(PANEL * PANEL + SIDE * SIDE, 4);
-    int type = texture ? normalize(texture, image, w, h) : -1;
+    /* Reuse the lid's scratch space to encode each lower tile in turn. */
+    uint8_t *texture = calloc(PANEL * PANEL + LID * LID, 4);
+    uint8_t *scratch = texture ? texture + PANEL * PANEL * 4 : NULL;
+    int type = texture ? normalize(texture, scratch, image, w, h) : -1;
     stbi_image_free(image);
     if (type >= 0) {
-        static const int sp_tops[] = {0, 112, 216, SP_HEIGHT - SIDE};
-        int pitch = type ? SP_WIDTH : PANEL;
-        int cols = pitch / SIDE;
-        uint8_t *tile = texture + PANEL * PANEL * 4;
-        for (int i = 0; i < PANEL * PANEL + SIDE * SIDE; ++i) texture[i * 4 + 3] = 255;
-        if (type) digamma_encode_tile(tile, tiles[8]);
-        for (int i = 0; i < (type ? 8 : PS5_SKIN_TILES); ++i) {
-            int x = (i % cols) * SIDE;
-            int top = type ? sp_tops[i / cols] : (i / cols) * SIDE;
+        for (int i = 0; i < PANEL * PANEL + LID * LID; ++i) texture[i * 4 + 3] = 255;
+        digamma_encode_lid(scratch, lid);
+        for (int i = 0; i < PS5_SKIN_TILES; ++i) {
+            int x = (i % 3) * SIDE;
+            int top = (i / 3) * SIDE;
             for (int row = 0; row < SIDE; ++row)
-                memcpy(tile + 4 * row * SIDE, texture + 4 * ((top + row) * pitch + x), 4 * SIDE);
-            digamma_encode_tile(tile, tiles[i]);
+                memcpy(scratch + 4 * row * SIDE, texture + 4 * ((top + row) * PANEL + x), 4 * SIDE);
+            digamma_encode_tile(scratch, tiles[i]);
         }
     }
     free(texture);

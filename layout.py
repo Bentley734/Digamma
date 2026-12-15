@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(os.environ["FRUITBASKET"]) / "sdk/layout"))
 from phonekit import App, ui
 from phonekit.game import find, kid, named, set_bool, text
 
-from ps5_menu import badge, launch_layer, library_focus, menu_button, menu_chrome, surface
-from theme_art import PHONE_ICON, PHONE_HEIGHT, PHONE_WIDTH, PANEL_GRID, SP_GRID, launch_art, skin_layer, skin_pieces, write_art
+from ps5_menu import (BLUE, HEADING, badge, box, headline, icon_atlas, icon_picker, launch_layer,
+                      library_focus, menu_button, menu_chrome, surface)
+from theme_art import PHONE_HEIGHT, PHONE_WIDTH, launch_art, launcher_png, skin_layer, skin_lid, skin_pieces, write_art
 from ps5_wallpaper import wallpaper
 
 
@@ -55,15 +56,15 @@ def row(name, *children, gap=12):
 
 
 def page_tile(name, page, width, height, children, *, primary=False, highlighted=True):
-    face = ([ui.rect("TileSurface", ACCENT, radius=14, alpha=94), *children] if primary else
+    face = ([ui.rect("TileSurface", "COLOR_BACKGROUND_XDARK", radius=24, alpha=92), *children] if primary else
             surface("Tile", children, ui.INT(6)))
     if name.startswith("System"):
         face.append(badge(int(name[6:])))
     return ui.panel(
         name,
-        [ui.rect(f"{name}Focus", style="WIDGET_FOCUS_ADORNMENT", radius=18,
+        [ui.rect(f"{name}Focus", style="WIDGET_FOCUS_ADORNMENT", radius=32,
                  binding=ui.focus_binding() if highlighted else None),
-         ui.panel("TileInterior", face, ui.FILL(m=(6, 6, 6, 6)))],
+         ui.panel("TileInterior", face, ui.FILL(m=(8, 8, 8, 8)))],
         ui.LP(width, height), ui.page_link(page),
         binding=ui.enabled_if((ui.INT(4), SPLASH, "NOT_EQUAL")),
     )
@@ -83,61 +84,78 @@ CONTROL_SLOTS = (3, 4, 8, 9, 7)
 
 
 def controls_card():
-    # Plain single lines avoid the phone's narrow rich-text wrapping.
-    information = ui.stack("ControlLabels", [
-        line("CartridgeTitle", size=36, slot=0, width=720, height=60, align="CENTER"),
-        *[line(f"ControlRow{i + 1}", size=30, slot=slot, width=740, height=48, align="CENTER")
-          for i, slot in enumerate(CONTROL_SLOTS)],
-        line("AudioShortcut", size=29, slot=2, width=740, height=52, align="CENTER", color=ACCENT),
-    ], ui.LP(ha="HALIGN_CENTER", m=(0, 16, 0, 0)), padding=0)
-    hint = ui.panel(
-        "ControllerOverlay", [ui.rect("HintBackdrop", BLACK, radius=20, alpha=94), information],
-        ui.LP(798, 60 + 48 * len(CONTROL_SLOTS) + 52 + 40, ha="HALIGN_CENTER", va="VALIGN_BOTTOM", m=(0, 0, 0, 24)),
-    )
-    return show_when(hint, ui.INT(6), 1)
+    # The held guide is a single card. Keep every system's mapping on one
+    # line, including the longer six-button Genesis controls.
+    items = [
+        ui.rect("HintBackdrop", "COLOR_BACKGROUND_XDARK", radius=30, alpha=96),
+        ui.label("GuideHeading", "Controls", HEADING, lp=box(34, 23, 210, 60),
+                 color=INK, size=44, halign="LEFT"),
+        ui.label("CartridgeTitle", " ", lp=box(248, 27, 466, 54), color=MUTED, size=30,
+                 halign="RIGHT", ellipsis=True, binding=ui.bind_text(ui.TEXT(0))),
+        ui.rect("GuideLine", INK, alpha=22, lp=box(34, 95, 680, 2)),
+    ]
+    for i, slot in enumerate(CONTROL_SLOTS):
+        items.append(ui.label(f"ControlRow{i+1}", " ", lp=box(34, 113+49*i, 680, 48),
+                              size=32, color=INK, halign="CENTER", fit=True, binding=ui.bind_text(ui.TEXT(slot))))
+    items.extend([
+        ui.rect("AudioKey", SURFACE, radius=17, lp=box(28, 376, 692, 65)),
+        ui.label("AudioShortcut", " ", HEADING, lp=box(40, 386, 668, 46),
+                 color="COLOR_THEME_ACCENT_SECONDARY", size=32, halign="CENTER", binding=ui.bind_text(ui.TEXT(2))),
+    ])
+    return show_when(ui.panel("ControllerOverlay", items, box(58, 1013, 748, 468)), ui.INT(6), 1)
 
 
 def tools_card():
-    # No focusable elements on the live page. The app handles the pad and
-    # uses the same indices for the status caption and the focus indicator.
+    # The application owns navigation during play. Explicit left anchors
+    # keep the thumbnail, help and selection ring out of the text columns.
+    dark = "COLOR_BACKGROUND_XDARK"
     items = [
         ui.image("ToolsSky", sky, ui.FILL(), fill=True),
-        ui.rect("ToolsShade", BLACK, alpha=52),
+        ui.rect("ToolsShade", BLACK, alpha=44),
+        ui.label("ToolsTitle", "Game tools", HEADING, lp=box(58, 48, 748, 92),
+                 color=INK, size=74, halign="LEFT"),
+        ui.label("ToolsGame", " ", lp=box(60, 146, 744, 52), color=INK, size=34,
+                 halign="LEFT", ellipsis=True, binding=ui.bind_text(ui.TEXT(0))),
         ui.panel("ToolsPreview", [
-            ui.rect("PreviewBack", BLACK, radius=18),
-            ui.image("SlotImage", thumbnail, ui.CENTER(316, 316)),
-        ], ui.LP(322, 224, m=(54, 211, 0, 0))),
-        ui.label("ToolsTitle", "Game tools", lp=ui.LP(756, 86, m=(54, 55, 0, 0)),
-                 color=INK, size=60, halign="LEFT"),
-        ui.label("SlotInformation", " ", lp=ui.LP(390, 216, m=(410, 214, 0, 0)),
-                 binding=ui.bind_text(ui.TEXT(1)), size=32, color=INK, wrap=True, halign="LEFT"),
+            ui.rect("PreviewBack", dark, radius=26, alpha=91),
+            ui.rect("PreviewWindow", BLACK, radius=16, lp=box(20, 20, 316, 212)),
+            ui.rect("EmptyCartridge", SURFACE, radius=9, lp=box(141, 85, 74, 82)),
+            ui.rect("EmptySticker", "COLOR_GRAY_MID", radius=4, lp=box(151, 95, 54, 32)),
+            ui.rect("EmptyPins", "COLOR_GRAY_MID", radius=2, lp=box(160, 151, 36, 5)),
+            ui.image("SlotImage", thumbnail, box(20, -32, 316, 316)),
+            ui.label("SlotInformation", " ", lp=box(366, 29, 350, 194), size=32, color=INK,
+                     wrap=True, halign="LEFT", binding=ui.bind_text(ui.TEXT(1))),
+        ], box(58, 225, 748, 252)),
     ]
-    items.append(ui.label("ToolsGame", " ", lp=ui.LP(756, 60, m=(54, 136, 0, 0)),
-                        binding=ui.bind_text(ui.TEXT(0)), size=33, color=INK, ellipsis=True))
-    for i, slot in enumerate((6, 7, 8, 9, 2, 3)):
-        row_items = [ui.rect("ToolBody", BLACK, radius=22, alpha=78),
-                     ui.rect("ToolFocus", ACCENT, radius=22,
-                             binding=ui.bind_alpha(ui.INT(0), {i: 40}, default=0)),
-                     ui.rect("ToolMark", INK, radius=4, lp=ui.LP(8, 58, m=(0, 23, 0, 0)),
-                             binding=ui.bind_alpha(ui.INT(0), {i: 100}, default=0)),
-                     line("ToolLabel", slot=slot, width=686, height=88, size=34)]
+    rows = (("Quick Resume", 6), ("Save slot 1", 7), ("Save slot 2", 8),
+            ("Save slot 3", 9), ("Volume", 2), ("Fast-forward", 3))
+    for i, (title, slot) in enumerate(rows):
+        row_items = [
+            ui.rect("ToolFocus", BLUE, radius=29, binding=ui.bind_alpha(ui.INT(0), {i: 100}, default=0)),
+            ui.rect("ToolBody", dark, radius=22, lp=ui.FILL(m=(7, 7, 7, 7)), alpha=95),
+            ui.rect("ToolMark", BLUE, radius=6, lp=box(26, 48, 12, 12),
+                    binding=ui.bind_alpha(ui.INT(0), {i: 100}, default=0)),
+            ui.label("ToolTitle", title, HEADING, lp=box(53, 25, 293, 58),
+                     color=INK, size=36, halign="LEFT", fit=True),
+            ui.label("ToolLabel", " ", lp=box(607 if i == 4 else 355, 25, 113 if i == 4 else 365, 58),
+                     color=MUTED, size=33, halign="RIGHT", binding=ui.bind_text(ui.TEXT(slot))),
+        ]
         if i == 4:
-            row_items.append(ui.meter("ToolsVolume", 330, 13, color=INK,
-                                      binding=ui.bind_meter(ui.INT(5), ui.INT(1)),
-                                      lp=ui.LP(330, 13, ha="HALIGN_RIGHT", va="VALIGN_CENTER", m=(0, 0, 38, 0))))
-        items.append(ui.panel("Tool%d" % i, row_items, ui.LP(756, 104, m=(54, 478+119*i, 0, 0))))
+            row_items.append(ui.meter("ToolsVolume", 354, 16, color=BLUE,
+                                      binding=ui.bind_meter(ui.INT(5), ui.INT(1)), lp=box(235, 46, 354, 16)))
+        items.append(ui.panel(f"Tool{i}", row_items, box(51, 511 + 120*i, WIDTH, 108)))
     items.append(ui.panel("ToolHints", [
-        ui.rect("ToolHintsBack", BLACK, radius=22, alpha=80),
-        line("ToolActions", slot=4, size=31, height=146, width=706, wrap=True, align="CENTER", rich=True),
-    ], ui.LP(756, 172, m=(54, 1220, 0, 0))))
+        ui.rect("ToolHintsBack", dark, radius=24, alpha=88),
+        ui.label("ToolActions", " ", lp=box(27, 27, 694, 126), size=32, color=INK,
+                 wrap=True, rich=True, halign="CENTER", binding=ui.bind_text(ui.TEXT(4))),
+    ], box(58, 1266, 748, 169)))
     return show_when(ui.panel("GameTools", items, ui.FILL()), ui.INT(6), 2)
 
 
 def shell_images(preview=False):
-    for group, grid, base, shape in (("", PANEL_GRID, 100, 1), ("SP", SP_GRID, 110, 2)):
-        states = {shape: 100} if preview else {base+n: 100 for n in range(6)}
-        prefix = ("SkinPreview" if preview else "Shell") + group
-        yield skin_layer(prefix, skin_tiles, grid, states, preview=preview)
+    # PS5 can draw descendants of transparent panels. Never attach two
+    # arrangements of the same tiles to either the game or the preview.
+    yield skin_layer("SkinPreview" if preview else "Shell", skin_tiles, lid, preview=preview)
 
 
 def gameplay_canvas():
@@ -186,10 +204,11 @@ class DigammaLayout(App):
         return top, tree
 
 
+OUTPUT = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else Path("build")
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=PHONE_ICON, version="0.4.12",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=launcher_png(OUTPUT), version="0.4.17",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Quick Resume selected first in the library and a one-second phone splash screen",
+    changes="Choose a home icon or match the menu theme. The saved icon applies at startup.",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 
@@ -199,22 +218,26 @@ display = app.picture(launch_art(256), 256, slot="display")
 skin_tiles = [app.picture(art, 128, slot=f"shell{i}") for i, art in enumerate(skin_pieces("pocket-black"))]
 sky = app.picture(wallpaper(0), 128, slot="wallpaper")
 thumbnail = app.picture(Image.new("RGBA", (128, 128)), 128, slot="thumbnail")
+icons = app.picture(icon_atlas(), 128, slot="icons")
+# The spare 256px mix texture is independent of the live screen and the
+# gallery launcher. Its registered black still restores the flat bezel.
+lid = app.picture(skin_lid(None), 256, tex="audio_mix_haitian", slot="lid")
 
 
-def section_title(name, title, slot=None):
-    return ui.panel(name + "Bar", [
-        ui.rect(name + "Tint", BLACK, radius=20, alpha=76),
-        line(name, title, size=43, slot=slot, width=WIDTH - 54, height=80),
-    ], ui.LP(WIDTH, 88, ha="HALIGN_CENTER"))
+def section_title(name, title, slot=None, *, caption=None):
+    return ui.panel(name + "Bar", headline(name, title, WIDTH - 16, slot=slot, caption=caption),
+                    ui.LP(WIDTH, 100 if caption is None else 185, ha="HALIGN_CENTER"))
 
 
 def system_tile(index):
     title, count_slot = SYSTEMS[index]
-    return page_tile(f"System{index}", FIRST_LIBRARY_PAGE + index, 375, 131, [
-        ui.label("SystemName", title, lp=ui.LP(262, 50, ha="HALIGN_LEFT", m=(84, 11, 0, 0)), color=INK,
-                 size=36, halign="LEFT", fit=True),
-        ui.label("CartridgeCount", "0", lp=ui.LP(248, 49, ha="HALIGN_LEFT", m=(84, 60, 0, 0)), color=ACCENT,
-                 size=35, halign="LEFT", binding=ui.bind_text(ui.TEXT(count_slot))),
+    return page_tile(f"System{index}", FIRST_LIBRARY_PAGE + index, 375, 236, [
+        ui.label("SystemName", title, HEADING, lp=box(26, 117, 311, 50), color=INK,
+                 size=38, halign="LEFT", fit=True),
+        ui.label("CartridgeCount", "0 games", lp=box(26, 164, 307, 46), color=MUTED,
+                 size=33, halign="LEFT", binding=ui.bind_text(ui.TEXT(count_slot))),
+        ui.label("OpenArrow", "›", lp=box(280, 26, 48, 68), color=MUTED,
+                 size=54, halign="RIGHT"),
     ])
 
 
@@ -229,30 +252,55 @@ def settings_row(event, button):
 
 def setting(event, title, slot):
     button = ui.panel("BTN_" + event, [
-        ui.rect("SettingFocus", style="WIDGET_FOCUS_ADORNMENT", radius=22,
+        ui.rect("SettingFocus", style="WIDGET_FOCUS_ADORNMENT", radius=24,
                 binding=ui.focus_binding()),
         ui.panel("SettingBody", surface("Setting", [
-            ui.label("SettingValue", title, lp=ui.CENTER(WIDTH - 104, 59), color=INK, size=34,
-                     halign="LEFT", fit=True, binding=ui.bind_text(ui.TEXT(slot))),
-            line("StepArrow", "›", size=40, align="RIGHT", width=WIDTH - 58, height=62),
-        ], ui.INT(6)), ui.FILL(m=(6, 6, 6, 6))),
-    ], ui.LP(WIDTH, 84, ha="HALIGN_CENTER"),
+            ui.label("SettingTitle", title, HEADING, lp=box(32, 11, 243, 46), color=INK, size=34,
+                     halign="LEFT", fit=True),
+            ui.label("SettingValue", " ", lp=box(281, 11, 340, 46), color=MUTED, size=34,
+                     halign="RIGHT", ellipsis=True, binding=ui.bind_text(ui.TEXT(slot))),
+            ui.label("StepArrows", "‹   ›", HEADING, lp=box(642, 5, 74, 56), color=BLUE,
+                     size=41, halign="RIGHT", fit=True),
+        ], ui.INT(6), radius=17), ui.FILL(m=(7, 7, 7, 7))),
+    ], ui.LP(WIDTH, 82, ha="HALIGN_CENTER"),
         [ui.focusable(), ui.selectable(ui.event(event)), ui.adjustable(event)])
     return settings_row(event, button)
 
 
 def volume_row():
     event = "DIGAMMA_VOLUME"
-    slider = ui.slider("Volume", event, "Volume", ui.INT(5), ui.INT(1), w=WIDTH, size=31, d=46,
-                       binding=ui.bind_text(ui.TEXT(9)), value_color=INK, lp=ui.LP(WIDTH, 143))
-    kid(slider, "Children")[3].insert(0, ui.rect("VolumeBack", BLACK, radius=18, alpha=82))
+    slider = ui.panel("BTN_Volume", [
+        ui.rect("VolumeFocus", style="WIDGET_FOCUS_ADORNMENT", radius=28, binding=ui.focus_binding()),
+        ui.panel("VolumeBody", [
+            ui.rect("VolumeBack", "COLOR_BACKGROUND_XDARK", radius=21, alpha=91),
+            ui.label("VolumeTitle", "Volume", HEADING, lp=box(32, 18, 155, 50), color=INK, size=34),
+            ui.meter("METER_Volume", 395, 16, color=BLUE, binding=ui.bind_meter(ui.INT(5), ui.INT(1)),
+                     lp=box(199, 31, 395, 16)),
+            ui.label("TXT_Volume", " ", lp=box(610, 18, 105, 50), color=INK, size=34,
+                     halign="RIGHT", binding=ui.bind_text(ui.TEXT(9))),
+        ], ui.FILL(m=(7, 7, 7, 7))),
+    ], ui.LP(WIDTH, 94, ha="HALIGN_CENTER"),
+        [ui.focusable(), ui.selectable(ui.event(event)), ui.adjustable(event)])
     return settings_row(event, slider)
 
 
+def icon_row():
+    event = "DIGAMMA_ICON"
+    button = menu_button(event, WIDTH, 218, icon_picker(icons))
+    kid(kid(button, "BehaviorSet"), "Behaviors")[3].append(ui.adjustable(event))
+    return settings_row(event, button)
+
+
 def resume_tile():
-    tile = page_tile("ResumeGame", PLAY_PAGE, WIDTH, 80, [
-        ui.label("ResumeTitle", "Quick Resume", lp=ui.CENTER(WIDTH - 60, 64), color=BLACK, size=34,
-                 ellipsis=True, binding=ui.bind_text(ui.TEXT(7)))
+    tile = page_tile("ResumeGame", PLAY_PAGE, WIDTH, 157, [
+        ui.rect("PlayButton", BLUE, radius=44, lp=box(26, 26, 88, 88)),
+        # A pixel-art play mark uses native shapes just like the console badges.
+        *(ui.rect(f"PlaySlice{i}", INK, radius=2, lp=box(57 + i*6, 46 + i*4, 7, 48 - i*8))
+          for i in range(6)),
+        ui.label("ResumeTitle", "Quick Resume", HEADING, lp=box(141, 17, 570, 51),
+                 color=INK, size=42, halign="LEFT"),
+        ui.label("ResumeGameName", " ", lp=box(141, 74, 570, 52), color=MUTED, size=34,
+                 halign="LEFT", ellipsis=True, binding=ui.bind_text(ui.TEXT(7))),
     ], primary=True, highlighted=False)
     return show_when(row("ResumeRow", tile), ui.INT(1), 1)
 
@@ -261,41 +309,51 @@ def notice(name):
     return show_when(
         ui.panel(
             name,
-            [ui.rect("NoticeBack", BLACK, radius=18, alpha=82), line(f"{name}Text", size=31, width=706, slot=5, height=88, wrap=True)],
-            ui.LP(WIDTH, 88, ha="HALIGN_CENTER"),
+            [ui.rect("NoticeBack", BLACK, radius=18, alpha=82),
+             line(f"{name}Text", size=31, width=686, slot=5, height=74, wrap=True)],
+            ui.LP(WIDTH - 16, 94, ha="HALIGN_CENTER"),
         ),
         ui.INT(4), 1,
     )
 
 
+def action(event, title, width, height):
+    labels = [ui.label("ActionTitle", title, HEADING, lp=ui.CENTER(width - 40, 40), color=INK,
+                       size=35, fit=True, halign="CENTER")]
+    return menu_button("DIGAMMA_" + event, width, height, surface("Action", labels, ui.INT(6)))
+
+
 @app.screen
 def library_home():
-    settings = page_tile("OpenSettings", SETTINGS_PAGE, 498, 80, [
-        ui.label("SettingsTitle", "Settings", lp=ui.CENTER(), color=INK, size=35),
+    settings = page_tile("OpenSettings", SETTINGS_PAGE, 375, 105, [
+        ui.label("SettingsTitle", "Settings", HEADING, lp=ui.CENTER(), color=INK, size=35),
     ])
     return ui.stack("LibraryHome", [
-        section_title("LibraryHeading", "Cartridge library"),
+        section_title("LibraryHeading", "Library"),
         resume_tile(),
         notice("LibraryNotice"),
         *(row(f"Systems{index // 2}", system_tile(index), system_tile(index + 1))
           for index in range(0, len(SYSTEMS), 2)),
-        row("LibraryActions", settings, ui.button("DIGAMMA_REFRESH", "Refresh", 252, 80, size=30, radius=18)),
-    ], ui.LP(), padding=14)
+        row("LibraryActions", settings, action("REFRESH", "Refresh", 375, 105)),
+    ], ui.LP(), padding=16)
 
 
 @app.page(SETTINGS_PAGE)
 def settings_page():
     preview = ui.panel("SkinPreview", [
-        ui.rect("PreviewBody", BLACK, radius=22, alpha=85),
-        ui.label("PreviewTitle", "Gameplay skin", lp=ui.LP(448, 65, ha="HALIGN_LEFT", m=(32, 30, 0, 0)),
-                 color=INK, size=36, halign="LEFT"),
-        ui.label("PreviewDetail", "Left or right to change. Add PNGs to the skins folder.",
-                 lp=ui.LP(475, 129, ha="HALIGN_LEFT", m=(32, 94, 0, 0)), color=MUTED, size=29, wrap=True, halign="LEFT"),
+        ui.rect("PreviewBody", "COLOR_BACKGROUND_XDARK", radius=24, alpha=91, lp=ui.FILL(m=(8, 0, 8, 0))),
+        ui.label("PreviewTitle", "Controller preview", HEADING, lp=box(40, 49, 477, 62),
+                 color=INK, size=40, halign="LEFT"),
+        ui.label("PreviewDetail", "For custom skins, add PNG files to the skins folder.",
+                 lp=box(40, 124, 464, 126), color=MUTED, size=31, wrap=True, halign="LEFT"),
+        ui.rect("PreviewFrame", "COLOR_GRAY_MID", radius=9, lp=box(560, 4, 152, 264)),
+        ui.rect("PreviewDisplay", BLACK, radius=5, lp=box(564, 8, 144, 256)),
         *shell_images(preview=True),
     ], ui.LP(WIDTH, 272, ha="HALIGN_CENTER"))
     return ui.stack("SettingsPage", [
         section_title("SettingsHeading", "Settings"), notice("SettingsNotice"),
         setting("DIGAMMA_STYLE", "Menu style", 7),
+        icon_row(),
         setting("DIGAMMA_THEME", "Game skin", 0), preview,
         setting("DIGAMMA_SCALING", "Scale", 1),
         setting("DIGAMMA_OUTPUT", "Video", 2),
@@ -304,31 +362,50 @@ def settings_page():
         setting("DIGAMMA_FAST_KEY", "L3", 6),
         setting("DIGAMMA_AUDIO", "Sound", 4),
         volume_row(),
-    ], ui.LP(), padding=8)
+    ], ui.LP(), padding=4)
 
 
 def cartridge(index):
-    labels = [line("CartridgeName", size=37, width=WIDTH - 70, slot=index, align="LEFT")]
-    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 93,
-                       ui.panel("CartridgeBody", surface("Cartridge", labels, ui.INT(6)), ui.FILL()))
+    labels = [ui.label("CartridgeName", " ", lp=box(104, 28, 610, 57), color=INK, size=38,
+                       halign="LEFT", ellipsis=True, binding=ui.bind_text(ui.TEXT(index)))]
+    game = surface("Cartridge", labels, ui.INT(6))
+    game.extend([
+        ui.rect("Cartridge", BLUE, radius=7, lp=box(30, 25, 51, 56)),
+        ui.rect("CartridgeLabel", INK, radius=3, lp=box(37, 32, 37, 26)),
+        ui.rect("CartridgePins", INK, radius=2, lp=box(44, 70, 23, 4)),
+    ])
+    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 122, game)
     return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
+
+
+def play_guide():
+    parts = [ui.rect("GuideTint", "COLOR_BACKGROUND_XDARK", radius=24, alpha=87),
+             ui.label("GameShortcuts", "In-game controls", HEADING, lp=box(32, 21, 640, 57),
+                      color=INK, size=37, halign="LEFT")]
+    for i, (key, action_name) in enumerate((("Hold L1", "Controls"), ("L3", "Fast-forward"),
+                                            ("L1 + R3", "Exit game"), ("R3", "Game tools"))):
+        x, y = 32 + i % 2 * 345, 93 + i // 2 * 71
+        w = 130 if i % 2 == 0 else 78
+        parts.extend([
+            ui.rect("Keycap", "COLOR_GRAY_XDARK", radius=14, lp=box(x, y, w, 54)),
+            ui.label("Key", key, HEADING, lp=box(x+5, y+8, w-10, 41), color="COLOR_THEME_ACCENT_SECONDARY",
+                     size=31, halign="CENTER", fit=True),
+            ui.label("Command", action_name, lp=box(x+w+18, y+6, 310-w, 44), color=INK,
+                     size=32, halign="LEFT", fit=True),
+        ])
+    panel = ui.panel("PlayGuide", parts, ui.LP(WIDTH - 16, 246, ha="HALIGN_CENTER"))
+    return show_when(panel, ui.INT(0), 1, "GREATER_EQUAL")
 
 
 def system_library():
     return ui.stack("SystemLibrary", [
-        section_title("SystemHeading", "Games", 7),
-        ui.panel("Range", [ui.rect("RangeTint", BLACK, radius=18, alpha=72),
-            line("CartridgeRange", size=30, slot=5, width=706, height=82, wrap=True)], ui.LP(WIDTH, 86)),
+        section_title("SystemHeading", "Games", 7, caption=("CartridgeRange", 5)),
         row("LibraryPaging",
-            ui.button("DIGAMMA_PREV", "Previous", 244, 72, size=28, radius=18),
-            ui.button("DIGAMMA_NEXT", "Next", 244, 72, size=28, radius=18),
-            ui.button("DIGAMMA_REFRESH", "Refresh", 244, 72, size=28, radius=18)),
+            action("PREV", "‹  Previous", 246, 96),
+            action("NEXT", "Next  ›", 246, 96),
+            action("REFRESH", "Refresh", 246, 96)),
         *(cartridge(index) for index in range(ROW_COUNT)),
-        ui.panel("PlayGuide", [
-            ui.rect("GuideTint", BLACK, radius=18, alpha=78),
-            line("GameShortcuts", "Hold L1   Controls      /      L1 + R3   Exit~n~R3   Game tools      /      L3   Fast-forward",
-                 size=29, width=WIDTH - 38, height=102, wrap=True, rich=True, align="CENTER"),
-        ], ui.LP(WIDTH, 108)),
+        play_guide(),
     ], ui.LP(), padding=13)
 
 
@@ -343,4 +420,4 @@ for page in range(FIRST_LIBRARY_PAGE, SETTINGS_PAGE):
 
 if __name__ == "__main__":
     app.main()
-    write_art(Path(sys.argv[1] if len(sys.argv) > 1 else "build") / "ps5_art.h")
+    write_art(OUTPUT / "ps5_art.h")

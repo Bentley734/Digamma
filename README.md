@@ -1,23 +1,43 @@
-<img align="right" width="80" height="80" alt="Digamma palm icon" src="icon.png">
+<img align="right" width="80" height="80" alt="Digamma Vice Pink icon" src="icon.png">
 
-# Digamma for PS5 · v0.4.12
+# Digamma for PS5 · v0.4.17
 
-**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/download/v0.4.12/install-digamma.elf)** · [Full ZIP with manual files and demos](https://github.com/Bentley734/Digamma/releases/download/v0.4.12/Digamma-PS5-v0.4.12.zip) · [Official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9) · [Windows version](https://github.com/Bentley734/Digamma-PC)
+**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/latest/download/install-digamma.elf)** · [Official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9) · [Windows version](https://github.com/Bentley734/Digamma-PC)
 
-Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. **Use [official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9)** for app audio, Options as Start, HD skins and all eight menu styles. No custom FruitBasket build is required. The same installer still works on compat17 and compat17 HD.
+## Description
+
+Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. **Use [official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9)** for app audio, Options as Start, HD skins and all eight menu styles. This build targets the official host only.
+
+Quick Resume puts your last cartridge at the top of the library. Choose a controller skin, save a state or hold L1 for the controls. The eight menu themes have matching launch screens and optional home icons.
 
 | Phone launch | Quick Resume | Game selection | Settings | Hold L1 for controls |
 | :---: | :---: | :---: | :---: | :---: |
-| ![One-second Digamma splash](docs/ps5/ps5-splash.png) | ![Quick Resume selected above all six systems](docs/ps5/ps5-quick-resume.png) | ![Game Boy Color browser](docs/ps5/ps5-browser.png) | ![Vice Pink Dark settings with Sound set to Both](docs/ps5/ps5-settings.png) | ![Game Boy Color demo with the guide held open](docs/ps5/ps5-controls-gbc.png) |
+| ![The themed launch screens](docs/ps5/ps5-splashes.png) | ![Quick Resume selected above all six systems](docs/ps5/ps5-quick-resume.png) | ![Game Boy Color browser](docs/ps5/ps5-browser.png) | ![Settings and app icon picker](docs/ps5/ps5-settings.png) | ![Game Boy Color demo with the guide held open](docs/ps5/ps5-controls-gbc.png) |
 
-*Desktop previews rendered with the FruitBasket SDK and original demo cartridges.*
+*The first image shows the eight source designs. The remaining previews use the FruitBasket SDK and original demo cartridges.*
 
-## What changed in v0.4.12
+## What changed in v0.4.17
 
+Use the 3×3 icon picker in **Settings → App icon**. Choose **Match theme** or pin one of the eight designs. Digamma applies the saved home icon and splash once at startup. The FruitBasket store always shows Vice Pink.
+
+## Interface and controller updates in v0.4.14
+
+- **Controller skins** use one fixed layout for all 17 choices and imported PNGs. Switching away from Rayquaza SP keeps the D-pad and buttons below the game. The Settings preview uses the same layout.
+- **Library** shows a separate Quick Resume card with the game filename, plus six illustrated system cards and game counts.
+- **Game selection** shows a cartridge for each game, a range under the title and a compact guide to in-game controls.
+- **Settings and Game tools** separate labels from values. A blue outline marks the current selection, and the save preview has its own space beside the instructions.
+
+| Pocket Black · Integer | Rayquaza SP · Fit |
+| :---: | :---: |
+| ![Aligned Pocket Black controls](docs/ps5/ps5-pocket-black.png) | ![SP screen and controller](docs/ps5/ps5-rayquaza-sp.png) |
+
+*Both SDK previews show the same original 240 × 160 GBA display test. The sunset is part of the test cartridge.*
+
+## Opening Digamma
+
+- **New installations start at 50% volume.** Existing volume and mute settings carry over.
 - **Open Digamma from the phone** to see the same splash artwork as on PC for one second. The library opens automatically. Going back from Settings or a game skips the splash.
 - **Quick Resume** is the first row and starts selected when a recent cartridge is available. Press **Cross** to continue. With no recent cartridge, focus starts on **Game Boy**.
-
-Official FruitBasket v0.2.9 and compat17 HD with wallpaper support can show the splash. Original compat17 and earlier HD builds open the library directly and get the same Quick Resume behavior.
 
 ## Audio and controls from v0.4.11
 
@@ -28,33 +48,38 @@ Thank you to [hadobedo](https://github.com/hadobedo) for [PR #2](https://github.
 - **Settings → Buttons** offers Standard, Square/Triangle and X/O swapped. **L3** supports hold or toggle for fast-forward. R2 stays available to GTA.
 - The **L1 guide** shows each control on one line and closes when you release L1. The browser shows the exit shortcut before launch.
 
-The v0.4.12 tests cover simulated launches, navigation, controls, skins, audio and save restores. Final rendering and live radio playback still need a PS5 check.
+The v0.4.17 tests cover simulated launches, navigation, controls, skins, audio and save restores. The custom icons were also confirmed on PS5. The audio checks use a simulated radio signal.
 
-## Menu styles
+## Menu styles and home icons
 
-Choose **Settings → Menu style** and press **Left / Right** to try the eight PC styles. Each change takes effect immediately. Digamma saves your choice in `menu-style` and restores it on compat17, compat17 HD and upstream, even when you switch hosts.
+Choose **Settings → Menu style** and press **Left / Right** to try the eight PC styles. The menu changes immediately. Digamma saves your choice in `menu-style` and loads the matching one-second splash the next time Digamma starts with FruitBasket. Closing and reopening the phone keeps the current splash.
 
-![The eight Digamma menu styles on compat17 HD](docs/ps5/ps5-menu-styles.png)
+The four designs are iPhone, Liquid Glass, Golden Hour and Vice Pink. Each has a dark variant. The controller skin is independent of the menu.
 
-*FruitBasket SDK previews of the compat17 HD library. The four designs are iPhone, Liquid Glass, Golden Hour and Vice Pink. Each has a dark variant.*
+In **Settings → App icon**, press **Left / Right** to move the ring around the grid. The first cell, **Auto**, selects **Match theme**, the default for a new installation. Pick any thumbnail to keep that icon across menu changes. Digamma saves the selection in `app-icon` and restores it the next time the app starts with FruitBasket. The splash always follows the menu style. Changing a setting or closing the phone leaves the current home icon in place.
 
-The wallpaper-capable HD host uses the same background images as upstream. Original compat17 and earlier HD hosts use native backgrounds. The menu style and controller skin are separate choices.
-
-[Game tools](docs/ps5/ps5-game-tools.png) · [Compat17 HD library](docs/ps5/ps5-compat17-home.png) · [Compat17 HD Settings](docs/ps5/ps5-compat17-settings.png) · [Compat17 HD gameplay](docs/ps5/ps5-compat17-hd.png)
+[Game tools](docs/ps5/ps5-game-tools.png)
 
 ## Install or upgrade
 
 1. Close GTA VI and back up `/data/fruitbasket/apps/digamma/`, especially `saves/` and `states/`.
-2. Use the included `install-digamma.elf` with your existing PS5 ELF loader. For a manual install, copy just `app.elf`, `app.json` and `icon.bc7` from `data/fruitbasket/apps/digamma/` into the matching folder on the console. Keep the existing folders and settings. Choose one installation method.
+2. Download [install-digamma.elf](https://github.com/Bentley734/Digamma/releases/latest/download/install-digamma.elf) and run it with your existing PS5 ELF loader. If you prefer FTP, use the manual method below instead.
 3. Start [official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9). The Digamma installer updates only the app. Run a single host per session.
-4. Open Digamma in GTA VI. Select a system, highlight a game and press **Cross (X)**. Release Cross as the game opens so the launch press stays out of the game. You can keep R2 held.
-5. To try an original test cartridge from the full ZIP, copy a file from `demos/` to the matching system folder under `roms/` and choose **Refresh**. The installer leaves these demos out of your library.
+4. Open Digamma on the iFruit phone. Select a system, highlight a game and press **Cross (X)**. Release Cross as the game opens so the launch press stays out of the game. You can keep R2 held.
 
-If you switch hosts, restart Digamma after the new host is running. If the version file is unavailable at startup, Digamma defaults to upstream. Fully close GTA VI when upgrading so it releases the previous layout.
+### Manual FTP install
+
+From this source folder, run `python extract_ftp.py install-digamma.elf --fruitbasket <FruitBasket-sdk>`. Replace `<FruitBasket-sdk>` with the path to your extracted FruitBasket SDK. Find the three app files under `FTP/data/fruitbasket/apps/digamma/`. If you built Digamma from source, you can use the same files from `build/ps5/`.
+
+Copy just `app.elf`, `app.json` and `icon.bc7` into `/data/fruitbasket/apps/digamma/` on the console. Keep the existing folders, saves and settings. Return to step 3 above.
+
+### Try the original demo cartridges
+
+The installer leaves your game library alone. On Windows with LLVM-MinGW on your PATH, run `python build_pc.py --test` in this repository to generate six original demo cartridges under `build/pc/tests/roms/`. Copy a demo into the matching system folder under `/data/fruitbasket/apps/digamma/roms/`, then choose **Refresh** in Digamma.
 
 ### Checking startup
 
-The **Cartridge library** should list six systems even before you add ROMs. For the recommended build, look for `Digamma 0.4.12, phone interface upstream` in `/data/fruitbasket/apps/digamma/digamma.log`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from the same session.
+The **Library** should list six systems even before you add ROMs. Look for `Digamma 0.4.17, phone interface upstream` in `/data/fruitbasket/apps/digamma/digamma.log`. If the screen stays black, keep this log and `/data/fruitbasket/phoned/phoned.log` from the same session.
 
 Digamma recognizes `roms/GB/`, `roms/GBC/`, `roms/GBA/`, `roms/NES/`, `roms/SNES/` and `roms/Genesis/`, plus older flat libraries in `roms/`. The game runs at its cartridge rate and the phone displays up to 30 pictures per second.
 
@@ -81,12 +106,6 @@ Choose **Settings** beside **Refresh**. Press **Up / Down** to pick a row and **
 
 Without Options capture, use **R1** for Start and **L1 + L3** for the right shoulder or Genesis Y. The retired shoulder profiles migrate to their matching face buttons. Outside Play, Circle navigates the phone normally.
 
-### Compat17 and compat17 HD
-
-These hosts keep Circle for Back and do not send R3 to apps. **Standard** uses Cross / Square for A / B. **Square/Triangle** uses Square / Triangle. A saved X/O swap falls back to Standard here. R1 is Start, L1 is Select or Mode, and L2 / L3 are the cartridge shoulders or Genesis X / Y. Use Triangle (Cross on Square/Triangle) for SNES X or Genesis C and L1 + L3 for SNES Y or Genesis Z.
-
-Hold **L1** for the guide. While it is visible, press **R1** to toggle mute, tap **Triangle** for Game tools or hold **Triangle** to fast-forward. The compact tools view shows the slot and timestamp.
-
 ## Game tools
 
 Move with **D-pad up/down**. **Triangle** cancels a pending confirmation. Otherwise **Triangle** resumes play. On upstream, **R3** also resumes play. Release the buttons so the cartridge doesn't receive the menu press.
@@ -100,13 +119,11 @@ Continue to save in the game. Battery saves stay in `saves/`. PS5 snapshots in `
 
 ## Appearance
 
-**Compat17 HD and upstream** share the same selection, including PNG filenames. The 17 choices include 15 control panels at 384 × 384, Rayquaza SP at 256 × 456 and Plain. Only the artwork changes resolution. The game keeps its aspect ratio.
+The 17 choices include 15 standard skins, Rayquaza SP and Plain. Every illustrated controller uses a 384 × 384 panel. Rayquaza SP also has a separate 256 × 256 upper screen surround. The game keeps its aspect ratio.
 
-Open **Settings** beside **Refresh**. **Menu style** changes the library, cartridge browser and Settings. Move down one row to **Game skin** and press **Left / Right** to choose the controller artwork separately. Compat17 HD shows the name here and the artwork during play. Upstream also shows a preview in Settings.
+Open **Settings** beside **Refresh**. **Menu style** changes the library, cartridge browser and Settings. Move past **App icon** to **Game skin** and press **Left / Right** to choose the controller artwork separately. A preview appears in Settings.
 
-**Original compat17** offers Pocket Black and Atomic Pink with 256 × 128 control panels, plus Plain. Digamma stores this choice separately in `compat17-theme`.
-
-### Importing PNGs on compat17 HD and upstream
+### Importing PNGs
 
 Drop additional PNG files into `/data/fruitbasket/apps/digamma/skins/`. Settings scans about once a second and remembers the selected filename. Use a unique name for each skin.
 
@@ -120,12 +137,10 @@ Digamma sends one foreground stream to [FruitBasket’s app mixer](https://githu
 
 If you used the old **Digamma Live** workaround, select your usual station or track again in FruityMusic. Restore your previous Jellyfin configuration if you replaced it. Digamma ignores the old output preference and leaves FruityMusic’s files alone.
 
-FruitBasket v0.2.8 supports app sound when its audio service is available. Older hosts and compat17 offer TV or None with the legacy PS5 audio path. That path can use the existing Plexify handoff. Use v0.2.9 for shared audio.
-
 ## Source and verification
 
-Install Python 3, Pillow and NumPy. From the source folder, run `python build_ps5.py --sdk <PS5-SDK> --llvm <LLVM-bin> --fruitbasket <FruitBasket>` with the PS5 Payload SDK, the LLVM bin directory and a FruitBasket v0.2.9 checkout. The compat17 app SDK is included under `vendor/fruitbasket_compat17/`. The standard installer and manual files appear in `build/ps5/`.
+Install Python 3, Pillow and NumPy. From the source folder, run `python build_ps5.py --sdk <PS5-SDK> --llvm <LLVM-bin> --fruitbasket <FruitBasket>` with the PS5 Payload SDK, the LLVM bin directory and a FruitBasket v0.2.9 checkout. The standard installer and manual files appear in `build/ps5/`.
 
-Run `python tests/compat_layout_test.py`, `python tests/layout_test.py --fruitbasket <FruitBasket>` and `python tests/ps5_skins_test.py --fruitbasket <FruitBasket> --cc <clang>` for the phone layouts and artwork. On Windows with LLVM-MinGW in `build/toolchain/`, set `FRUITBASKET` to that same checkout. After building the PS5 app, run `python build_pc.py --test` to generate original test cartridges, then `python tests/ps5_player_test.py` to exercise the PS5 app with all four simulated interfaces (original compat17, older HD, updated HD and upstream), including a process restart and cross-host state restores. Run `python tests/audio_test.py --cc <clang> --fruitbasket <FruitBasket>` to check audio routing and mix a simulated radio signal with Digamma’s output using the upstream speaker mixer.
+Run `python tests/layout_test.py --fruitbasket <FruitBasket>` and `python tests/ps5_skins_test.py --fruitbasket <FruitBasket> --cc <clang>` for the phone layouts and artwork. On Windows with LLVM-MinGW in `build/toolchain/`, set `FRUITBASKET` to that same checkout. After building the PS5 app, run `python build_pc.py --test` to generate original test cartridges, then `python tests/ps5_player_test.py` to exercise the PS5 app with the simulated official host, including all 72 icon and splash combinations, a process restart and save restoration. Run `python tests/audio_test.py --cc <clang> --fruitbasket <FruitBasket>` to check audio routing and mix a simulated radio signal with Digamma’s output using the upstream speaker mixer.
 
 The adapters use binjgb, mGBA, FCEUmm, LakeSnes and ClownMDEmu. See `vendor/` and `cores/` in the source archive for notices and revisions. The BC7 encoder is adapted from FruityFish. The PNG reader uses stb_image. The included skins use the supplied artwork. Third-party marks and artwork belong to their respective owners.

@@ -13,7 +13,7 @@ int ps5_skin_find(const char *name);
 
 enum { PS5_SKIN_TILES = 9 };
 
-/* Row-major 128 x 128 BC7 pictures. Lower panels use all nine tiles.
- * Clamshells use four overlapping rows of two and a black ninth tile.
+/* All skins use nine row-major 128 x 128 BC7 pictures below the screen.
+ * The 256 x 256 lid holds the upper clamshell or opaque black glass.
  * Return 0 for a lower panel, 1 for a clamshell, or -1 on decode failure. */
-int ps5_skin_decode(int index, uint8_t tiles[PS5_SKIN_TILES][16384]);
+int ps5_skin_decode(int index, uint8_t tiles[PS5_SKIN_TILES][16384], uint8_t lid[65536]);

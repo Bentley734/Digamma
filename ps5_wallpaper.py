@@ -24,6 +24,12 @@ def _mix(a, b, amount):
     return tuple(round(u + (v - u) * amount) for u, v in zip(a, b))
 
 
+def _header_shade(x, y):
+    # The game browser prints its system and range directly on the sky.
+    # Keep even wrapped messages legible, fading out under the first row.
+    return _unit((237-y)/80) * (.63 + .37*_unit((374-x)/166))
+
+
 def _glass(dark):
     # The folds follow pc/surfaces.h. Thicken the specular edges slightly
     # so they survive the small texture and BC7 compression.
@@ -58,7 +64,7 @@ def _glass(dark):
                 k = _unit(1 - abs(d) * (3.2 if dark and d < 0 else 1) / width)
                 c = _mix(c, body if dark or d >= 0 else edge, .88*k*k)
                 c = _mix(c, edge if dark else (225, 251, 255), .70/(1+d*d*.065))
-            dim = .78*_unit((314-x)/144)*_unit((175-y)/48) + .62*_unit((y-554)/108)
+            dim = .78*_header_shade(x, y) + .62*_unit((y-554)/108)
             pixels[i, j] = _mix(c, shade, dim)
     return image.resize(SIZE, Image.Resampling.LANCZOS)
 
@@ -129,7 +135,7 @@ def _coast(palette):
             x = (i+.5)*432/image.width
             k = _unit(1 - ((x-310)/222)**2 - ((y-153)/170)**2)
             c = _mix(_mix(base, glow, .84*k*k), light, .48*k**4)
-            c = _mix(c, shade, .53*_unit((325-x)/113)*_unit((171-y)/40))
+            c = _mix(c, shade, .53*_header_shade(x, y))
             if night:
                 c = _mix(c, moon, .28*_unit(1-hypot(x-228,y-37)/54)**2)
             pixels[i, j] = c
@@ -145,7 +151,7 @@ def _coast(palette):
         disc.ellipse((211,20,245,54), fill=255)
         disc.ellipse((218,13,252,47), fill=0)
         for x, y in ((153,23), (185,52), (203,12), (259,58), (270,25),
-                     (299,43), (360,131), (413,95), (209,112), (239,87)):
+                     (299,43), (360,67), (413,95), (209,61), (239,13)):
             disc.ellipse((x-2,y-2,x+2,y+2), fill=190)
         image.paste(moon, mask=mask)
     return image.resize(SIZE, Image.Resampling.LANCZOS)

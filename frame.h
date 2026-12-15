@@ -6,9 +6,10 @@
 #define DIGAMMA_FRAME_SIDE 256u
 #define DIGAMMA_FRAME_BYTES (DIGAMMA_FRAME_SIDE * DIGAMMA_FRAME_SIDE)
 
-/* Static FruitBasket pictures use 128 x 128 packed RGBA and 16 KiB BC7.
- * Safe on the app thread while the renderer encodes a live frame. */
+/* Static FruitBasket pictures take packed RGBA and emit BC7. Both sizes
+ * are safe on the app thread while the renderer encodes a live frame. */
 void digamma_encode_tile(const uint8_t *rgba, uint8_t *out);
+void digamma_encode_lid(const uint8_t *rgba, uint8_t *out);
 
 enum digamma_theme {
     DIGAMMA_THEME_POCKET_BLACK,
