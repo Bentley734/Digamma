@@ -3,3 +3,4 @@
 #include <stdint.h>
 
 void digamma_startup_art(const uint8_t *icon, const uint8_t *splash);
+void digamma_confirm_tiles(void);

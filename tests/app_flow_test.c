@@ -53,6 +53,7 @@ void digamma_startup_art(const uint8_t *icon, const uint8_t *splash)
     home_splash = art_index(splash, launch_displays);
 }
 
+void digamma_confirm_tiles(void) { assert(shown); }
 const char *phone_dir(void) { return directory; }
 double phone_now(void) { return now; }
 uint32_t phone_host_caps(void) { return capabilities; }

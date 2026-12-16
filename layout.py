@@ -206,9 +206,9 @@ class DigammaLayout(App):
 
 OUTPUT = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else Path("build")
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=launcher_png(OUTPUT), version="0.4.17",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=launcher_png(OUTPUT), version="0.4.18",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Choose a home icon or match the menu theme. The saved icon applies at startup.",
+    changes="Smoother game audio during brief stalls. Fewer repeat skin transfers and better timing for Quick Resume saves.",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 

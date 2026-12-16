@@ -851,6 +851,7 @@ void app_tick(double now)
         suspend_play();
         return;
     }
+    digamma_confirm_tiles();
     uint16_t buttons, edges;
     int ready = phone_pad_state(&buttons, &edges);
     /* Keep GTA's accelerator independent of every Digamma release gate,
@@ -932,6 +933,13 @@ void app_tick(double now)
     if (handle_r3(buttons, edges)) return;
     handle_buttons(now, &buttons, &edges);
     play.edges |= edges;
+    /* Keep the 30 s checkpoint off the 5 s battery save tick when
+     * there's a quiet moment just before the usual deadline. */
+    if (play.running && play.audio_requested &&
+        play.next_resume > now && play.next_resume - now < 0.050 &&
+        play.next_core - now > 0.008 && play.next_send - now > 0.005 &&
+        play.next_save > now && play.next_audio_log > now)
+        play.next_resume = now;
     run_frame_clock(now, buttons);
     if (play.audio_requested && phone.output == OUTPUT_PHONE) digamma_audio_tick(now);
     present_frame(now);

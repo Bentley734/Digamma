@@ -23,6 +23,7 @@ def main():
         return builder.link(out / f"{name}.exe", [*objects, library])
 
     run(executable("runtime", "tests/ps5_runtime_test.c"))
+    run(executable("phone_audio", "tests/phone_audio_test.c"))
     run(executable("controls", "tests/controls_input_test.c"))
     run(executable("frame", "tests/frame_test.c"))
     run(builder.link(out / "presentation.exe",

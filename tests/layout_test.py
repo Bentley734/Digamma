@@ -227,7 +227,7 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.17"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.18"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header

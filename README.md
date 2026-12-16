@@ -1,12 +1,12 @@
 <img align="right" width="80" height="80" alt="Digamma Vice Pink icon" src="icon.png">
 
-# Digamma for PS5 · v0.4.17
+# Digamma for PS5 · v0.4.18
 
-**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/latest/download/install-digamma.elf)** · [Official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9) · [Windows version](https://github.com/Bentley734/Digamma-PC)
+**[Download the PS5 installer](https://github.com/Bentley734/Digamma/releases/latest/download/install-digamma.elf)** · [Official FruitBasket v0.3.0](https://github.com/hadobedo/FruitBasket/releases/tag/v0.3.0) · [Windows version](https://github.com/Bentley734/Digamma-PC)
 
 ## Description
 
-Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. **Use [official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9)** for app audio, Options as Start, HD skins and all eight menu styles. This build targets the official host only.
+Play Game Boy, Game Boy Color, Game Boy Advance, NES, Super Nintendo and Genesis cartridges on the iFruit phone. **Use [official FruitBasket v0.3.0](https://github.com/hadobedo/FruitBasket/releases/tag/v0.3.0)** for app audio, Options as Start, HD skins and all eight menu styles. This build targets the official host only.
 
 Quick Resume puts your last cartridge at the top of the library. Choose a controller skin, save a state or hold L1 for the controls. The eight menu themes have matching launch screens and optional home icons.
 
@@ -16,7 +16,15 @@ Quick Resume puts your last cartridge at the top of the library. Choose a contro
 
 *The first image shows the eight source designs. The remaining previews use the FruitBasket SDK and original demo cartridges.*
 
-## What changed in v0.4.17
+## What changed in v0.4.18
+
+- **Game audio** uses the same small buffer as [Digamma RN v0.1.3](https://github.com/Bentley734/Digamma-RN/releases/tag/v0.1.3). If the phone accepts only part of an audio block, Digamma keeps the remaining samples for the next write. This helps music stay steady through brief stalls.
+- **Quick Resume** can save up to 50 ms early between frames to avoid writing a checkpoint and a battery save at the same time. The usual 30-second deadline still applies.
+- **Controller skins** stop sending repeat copies once FruitBasket 0.3.0 confirms the artwork is on screen. Older hosts keep the usual retries.
+
+Your original library, saves, settings and controls stay in place. Digamma RN keeps its own files.
+
+## Home icons in v0.4.17
 
 Use the 3×3 icon picker in **Settings → App icon**. Choose **Match theme** or pin one of the eight designs. Digamma applies the saved home icon and splash once at startup. The FruitBasket store always shows Vice Pink.
 
@@ -48,7 +56,7 @@ Thank you to [hadobedo](https://github.com/hadobedo) for [PR #2](https://github.
 - **Settings → Buttons** offers Standard, Square/Triangle and X/O swapped. **L3** supports hold or toggle for fast-forward. R2 stays available to GTA.
 - The **L1 guide** shows each control on one line and closes when you release L1. The browser shows the exit shortcut before launch.
 
-The v0.4.17 tests cover simulated launches, navigation, controls, skins, audio and save restores. The custom icons were also confirmed on PS5. The audio checks use a simulated radio signal.
+Desktop tests for v0.4.18 covered launches, controls, skins, save restores and GBA playback with brief timing gaps and a simulated radio signal. This release still needs a PS5 gameplay check.
 
 ## Menu styles and home icons
 
@@ -64,7 +72,7 @@ In **Settings → App icon**, press **Left / Right** to move the ring around the
 
 1. Close GTA VI and back up `/data/fruitbasket/apps/digamma/`, especially `saves/` and `states/`.
 2. Download [install-digamma.elf](https://github.com/Bentley734/Digamma/releases/latest/download/install-digamma.elf) and run it with your existing PS5 ELF loader. If you prefer FTP, use the manual method below instead.
-3. Start [official FruitBasket v0.2.9](https://github.com/hadobedo/FruitBasket/releases/tag/v0.2.9). The Digamma installer updates only the app. Run a single host per session.
+3. Start [official FruitBasket v0.3.0](https://github.com/hadobedo/FruitBasket/releases/tag/v0.3.0). The Digamma installer updates only the app. Run a single host per session.
 4. Open Digamma on the iFruit phone. Select a system, highlight a game and press **Cross (X)**. Release Cross as the game opens so the launch press stays out of the game. You can keep R2 held.
 
 ### Manual FTP install
@@ -90,7 +98,7 @@ Choose **Settings** beside **Refresh**. Press **Up / Down** to pick a row and **
 | Control | During play |
 | --- | --- |
 | D-pad | Move. GTA retains analog movement. |
-| Options | Start on v0.2.9 when FruitBasket captures Options. |
+| Options | Start on v0.2.9 or later when FruitBasket captures Options. |
 | Tap L1 | Select, or Mode on Genesis. |
 | Hold L1 | Show the guide. Press R1 while the guide is open to mute or unmute. |
 | L1 + R3 | Leave for the page that opened the game. Release both buttons to return. |
@@ -133,14 +141,14 @@ Use portrait art with black or transparent space above the controls. For a clams
 
 **Settings → Sound** cycles through **TV**, **Controller**, **Both** and **None**. Both is the default for a new installation. **Volume** adjusts only the cartridge. Use **FruitBasket → Settings → App audio** to set device levels and controller delay.
 
-Digamma sends one foreground stream to [FruitBasket’s app mixer](https://github.com/hadobedo/FruitBasket/blob/v0.2.9/docs/apps.md#app-audio). FruityMusic and the radio can keep playing independently. Choose **Controller** to put the cartridge on the DualSense while listening to music on the TV. Muting, opening Game tools, fast-forwarding, leaving the game or hiding the phone releases Digamma’s stream. If the mixer goes offline during play, the game continues silently until it recovers.
+Digamma sends one foreground stream to [FruitBasket’s app mixer](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/apps.md#app-audio). FruityMusic and the radio can keep playing independently. Choose **Controller** to put the cartridge on the DualSense while listening to music on the TV. Muting, opening Game tools, fast-forwarding, leaving the game or hiding the phone releases Digamma’s stream. If the mixer goes offline during play, the game continues silently until it recovers.
 
 If you used the old **Digamma Live** workaround, select your usual station or track again in FruityMusic. Restore your previous Jellyfin configuration if you replaced it. Digamma ignores the old output preference and leaves FruityMusic’s files alone.
 
 ## Source and verification
 
-Install Python 3, Pillow and NumPy. From the source folder, run `python build_ps5.py --sdk <PS5-SDK> --llvm <LLVM-bin> --fruitbasket <FruitBasket>` with the PS5 Payload SDK, the LLVM bin directory and a FruitBasket v0.2.9 checkout. The standard installer and manual files appear in `build/ps5/`.
+Install Python 3, Pillow and NumPy. From the source folder, run `python build_ps5.py --sdk <PS5-SDK> --llvm <LLVM-bin> --fruitbasket <FruitBasket>` with the PS5 Payload SDK, the LLVM bin directory and a FruitBasket v0.3.0 checkout. The standard installer and manual files appear in `build/ps5/`.
 
-Run `python tests/layout_test.py --fruitbasket <FruitBasket>` and `python tests/ps5_skins_test.py --fruitbasket <FruitBasket> --cc <clang>` for the phone layouts and artwork. On Windows with LLVM-MinGW in `build/toolchain/`, set `FRUITBASKET` to that same checkout. After building the PS5 app, run `python build_pc.py --test` to generate original test cartridges, then `python tests/ps5_player_test.py` to exercise the PS5 app with the simulated official host, including all 72 icon and splash combinations, a process restart and save restoration. Run `python tests/audio_test.py --cc <clang> --fruitbasket <FruitBasket>` to check audio routing and mix a simulated radio signal with Digamma’s output using the upstream speaker mixer.
+Run `python tests/layout_test.py --fruitbasket <FruitBasket>` and `python tests/ps5_skins_test.py --fruitbasket <FruitBasket> --cc <clang>` for the phone layouts and artwork. On Windows with LLVM-MinGW in `build/toolchain/`, set `FRUITBASKET` to that same checkout. After building the PS5 app, run `python build_pc.py --test` to generate original test cartridges, then `python tests/ps5_player_test.py` to exercise the PS5 app with the simulated official host, including all 72 icon and splash combinations, a process restart, save restoration, skin acknowledgements and audio pacing during short stalls. Run `python tests/audio_test.py --cc <clang> --fruitbasket <FruitBasket>` for the legacy output tests and the upstream speaker mixer. The PS5 build uses `phone_audio.c`, tested by `tests/phone_audio_test.c` in the player suite.
 
 The adapters use binjgb, mGBA, FCEUmm, LakeSnes and ClownMDEmu. See `vendor/` and `cores/` in the source archive for notices and revisions. The BC7 encoder is adapted from FruityFish. The PNG reader uses stb_image. The included skins use the supplied artwork. Third-party marks and artwork belong to their respective owners.

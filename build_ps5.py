@@ -1,4 +1,4 @@
-"""Build Digamma for official FruitBasket 0.2.9."""
+"""Build Digamma for official FruitBasket 0.2.9 or newer."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +19,7 @@ from cores.snes import build as snes
 ROOT = Path(__file__).resolve().parent
 PLATFORM = "x86_64-sie-ps5"
 APP_SOURCES = (
-    "app.c", "ps5_runtime.c", "ps5_states.c", "ps5_skins.c", "audio.c", "emulation.c", "frame.c", "gb_core.c", "presentation.c",
+    "app.c", "ps5_runtime.c", "ps5_states.c", "ps5_skins.c", "phone_audio.c", "emulation.c", "frame.c", "gb_core.c", "presentation.c",
     "rom_library.c", "save_file.c", "vendor/binjgb/common.c",
     "vendor/binjgb/emulator.c", "vendor/binjgb/memory.c",
 )
