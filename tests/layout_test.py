@@ -206,7 +206,7 @@ def main():
                 if prop == "Visible":
                     names = kids(convert[0], "Operator")
                     comparison = text(names[0]) if names else None
-                    compare = {None: operator.eq, "GREATER_EQUAL": operator.ge,
+                    compare = {None: operator.eq, "GREATER_EQUAL": operator.ge, "LESS": operator.lt,
                                "LESS_EQUAL": operator.le}[comparison]
                     shown = compare(value, attribute(kid(convert[0], "TargetValue"), "value"))
                 elif prop == "Alpha":
@@ -227,7 +227,7 @@ def main():
         _, tree = parse((target / "rbf/screen.rbf").read_bytes())
         assert max(_binding_limit(tree).values()) <= 32
         manifest = json.loads((target / "app.json").read_text(encoding="utf-8"))
-        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.18"
+        assert manifest["slug"] == "digamma" and manifest["version"] == "0.4.19"
         assert tuple(map(int, manifest["fruitbasket"].split("."))) >= (0, 2, 5) and manifest["depends"] == []
         header = (target / "app_gen.h").read_text(encoding="utf-8")
         assert "#define APP_SINGLE 1" in header
@@ -312,10 +312,20 @@ def main():
         assert layers[-2:] == [canvas, splash] and layers[layers.index(widget("RECT_Background")) + 1] is wallpaper
         assert texture(splash) == texture(widget("FitSP"))
         check_launch_layer(splash, wallpaper, ui.INT(4), 2, attribute, values, visible)
+        def check_gate(node, behavior, source, target, op=None):
+            path = f"BehaviorSet.Behaviors.{behavior}.Enabled"
+            assert behavior in values(kid(node, "BehaviorSet"), "Name")
+            links = kid(kid(node, "BindingSet"), "LinkRequests")
+            gate, = [g for g in kids(links, "Item") if values(g, "Path")[0] == path]
+            assert values(gate, "Path") == [path, source]
+            assert values(gate, "Operator") == ([op] if op else [])
+            assert attribute(kid(kid(gate, "Converter"), "TargetValue"), "value") == target
+
+        for name in ("GRD_Content", "SV_Options_P0", "SV_Options_P2", "SV_Options_P8"):
+            check_gate(widget(name), "navigable", ui.INT(4), 3, "NOT_EQUAL")
         for name in ("ResumeGame", "OpenSettings", *(f"System{i}" for i in range(6))):
-            select = kid(widget(name + "_P0"), "BindingSet")
-            assert values(select, "Path")[:2] == ["BehaviorSet.Behaviors.selectable.Enabled", ui.INT(4)]
-            assert values(select, "Operator")[0] == "NOT_EQUAL"
+            check_gate(widget(name + "_P0"), "selectable", ui.INT(4), 2, "LESS")
+        check_gate(widget("BTN_DIGAMMA_REFRESH_P0"), "selectable", ui.INT(4), 3, "NOT_EQUAL")
         for layer in (canvas, wallpaper):
             assert attribute(kid(layer, "DependencyLayoutParams"), "rowSpan") == 2
         # Play owns Circle. No native Back event may also navigate the page.
@@ -425,6 +435,8 @@ def main():
         caption(library, "CartridgeRange", 5)
         carts = [f"CART{i}" for i in range(5)]
         actions = ["PREV", "NEXT", "REFRESH", *carts]
+        for event in actions:
+            check_gate(widget(f"BTN_DIGAMMA_{event}_P2"), "selectable", ui.INT(4), 3, "NOT_EQUAL")
         assert values(library, "HashParameter") == [f"DIGAMMA_{event}" for event in actions]
         assert "Play selected cartridge" not in values(library, "RawText")
         for i, event in enumerate(carts):
@@ -440,7 +452,7 @@ def main():
             assert ("PlayGuide" in shown) == bool(count)
 
         options = (("STYLE", 7), ("ICON", None), ("THEME", 0), ("SCALING", 1), ("OUTPUT", 2),
-                   ("BUTTONS", 3), ("SPEED", 8), ("FAST_KEY", 6), ("AUDIO", 4), ("VOLUME", 9))
+                   ("BUTTONS", 3), ("LOCK", None), ("SPEED", 8), ("FAST_KEY", 6), ("AUDIO", 4), ("VOLUME", 9))
         events = ["REFRESH", "PREV", "NEXT", *carts, *(event for event, _ in options)]
         assert re.findall(r"\bEV_DIGAMMA_([A-Z0-9_]+)", header) == events
         rows = kids(kid(widget("SP_Options_P8"), "Children"), "Item")
@@ -456,6 +468,17 @@ def main():
                     check_picker(button, i, {ui.INT(0): i}, visible)
                     choice = named([button], f"IconChoice{i}")
                     assert geometry(named([choice], "IconRing")) == (520 + i % 3 * 63, 8 + i // 3 * 63, 60, 60)
+            elif event == "LOCK":
+                assert text(kid(named([button], "SettingTitle"), "RawText")) == "Control lock"
+                for style in range(8):
+                    for shape in range(3):
+                        for off in (0, 1):
+                            shown = visible(button, {ui.INT(2): shape + off * 4, ui.INT(6): style})
+                            assert ("LockOn" in shown) == (not off)
+                            assert ("LockOff" in shown) == bool(off)
+                            if style in (0, 4):
+                                assert ("LightLockOn" in shown) == (not off)
+                                assert ("LightLockOff" in shown) == bool(off)
             else:
                 caption(button, "TXT_Volume" if volume else "SettingValue", slot)
             if not volume and event != "ICON":
@@ -465,9 +488,8 @@ def main():
             assert kids(kid(group, "Children"), "Item") == [button]
             assert "navigable" in values(kid(group, "BehaviorSet"), "Name")
             assert not any("WRAPPING_X" in flag for flag in values(group, "Flags"))
-            gate = kid(kid(kid(button, "BindingSet"), "LinkRequests"), "Item")
-            assert values(gate, "Path") == ["BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE()]
-            assert attribute(kid(kid(gate, "Converter"), "TargetValue"), "value") == 8
+            for behavior in ("adjust", "selectable"):
+                check_gate(button, behavior, ui.FPAGE(), 8)
             assert {"focusable", "selectable", "adjust"} <= set(values(button, "Name"))
             assert values(button, "HashParameter") == ["DIGAMMA_" + event] * 2
         preview = widget("SkinPreview")

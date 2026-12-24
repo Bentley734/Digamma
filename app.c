@@ -27,7 +27,7 @@ enum { BUILTINS = sizeof skin_names / sizeof *skin_names, STYLES = sizeof wallpa
 static const char *const styles[] = {"iPhone", "iPhone Dark", "Liquid Glass", "Liquid Glass Dark",
                                     "Golden Hour", "Vice Pink", "Golden Hour Dark", "Vice Pink Dark"};
 _Static_assert(STYLES == sizeof styles / sizeof *styles && BUILTINS == 17, "PS5 artwork order");
-enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, SPEAKERS, STYLE, SPEED, FAST_KEY, VOLUME, ICON, PREF_COUNT };
+enum preference { THEME, SCALE, VIDEO, BUTTONS, MUTE, SPEAKERS, STYLE, SPEED, FAST_KEY, VOLUME, ICON, CONTROL_LOCK, PREF_COUNT };
 static const struct {
     int action;
     const char *file;
@@ -44,6 +44,7 @@ static const struct {
     [FAST_KEY] = {EV_DIGAMMA_FAST_KEY, "fast-forward-key", 2},
     [VOLUME] = {EV_DIGAMMA_VOLUME, "volume", VOLUME_STEPS + 1},
     [ICON] = {EV_DIGAMMA_ICON, "app-icon", STYLES + 1},
+    [CONTROL_LOCK] = {EV_DIGAMMA_LOCK, "control-lock", 2},
 };
 static const int row_events[ROWS] = {
     EV_DIGAMMA_CART0, EV_DIGAMMA_CART1, EV_DIGAMMA_CART2, EV_DIGAMMA_CART3, EV_DIGAMMA_CART4,
@@ -120,11 +121,19 @@ static void mkdir_if_needed(const char *path)
 #endif
 }
 
+/* Slot 4 also gates the phone's navigation. Game messages use text 5
+ * directly, so a fast-forward or save notice must not unlock the menu. */
+static void publish_input_mode(void)
+{
+    int locked = phone.page == PLAY && play.running && phone.settings[CONTROL_LOCK];
+    phone_int(4, locked ? 3 : launch.phase == SHOW_ART ? 2 : phone.notice[0] != 0);
+}
+
 static void set_notice(const char *message)
 {
     snprintf(phone.notice, sizeof phone.notice, "%s", message);
     phone_text(5, message[0] ? phone.notice : " ");
-    phone_int(4, launch.phase == SHOW_ART ? 2 : message[0] != 0);
+    publish_input_mode();
 }
 
 static void show_name(int field, const char *name)
@@ -209,14 +218,14 @@ static void end_launch(void)
 {
     if (launch.phase == IDLE) return;
     launch.phase = IDLE;
-    phone_int(4, phone.notice[0] != 0);
+    publish_input_mode();
 }
 
 static void begin_launch(double now)
 {
     launch.phase = SHOW_ART;
     launch.until = now + 1.0;
-    phone_int(4, 2);
+    publish_input_mode();
 }
 
 static int apply_skin(void)
@@ -286,7 +295,10 @@ static void show_settings(void)
     phone_text(9, text);
     phone_int(0, phone.settings[ICON]);
     phone_int(1, 100);
-    phone_int(2, phone.shape == PLAIN ? 0 : phone.shape == CLAMSHELL ? 2 : 1);
+    /* Settings shares its preview shape slot with the control lock label.
+     * Keep the existing 0..2 values for the default (locked) profile. */
+    int shape = phone.shape == PLAIN ? 0 : phone.shape == CLAMSHELL ? 2 : 1;
+    phone_int(2, shape + (phone.settings[CONTROL_LOCK] ? 0 : 4));
     phone_int(5, volume());
 }
 
@@ -498,6 +510,7 @@ static void suspend_play(void)
 {
     int was_running = play.running;
     play.running = play.tools = play.fast = play.r3 = play.wait_release = play.confirm = 0;
+    if (was_running) publish_input_mode();
     play.no_pad_since = 0;
     update_audio();
     reset_controls();
@@ -882,9 +895,9 @@ void app_tick(double now)
             set_notice("Release the controller buttons to play. L1 + R3 exits.");
             return;
         }
-        set_notice("");
         edges = 0;
         play.running = 1;
+        set_notice("");
         /* A host may restore the Play page without a new page event.
          * Rebuild any guide rows previously occupied by the tools menu. */
         show_controls();
@@ -1046,6 +1059,7 @@ void app_init(void)
     if (phone.rom_dir[0]) digamma_rom_create_folders(phone.rom_dir);
     phone.settings[SPEAKERS] = SPEAKERS_BOTH - 1;
     phone.settings[VOLUME] = VOLUME_STEPS / 2;
+    phone.settings[CONTROL_LOCK] = 1;
     for (size_t i = 0; i < PREF_COUNT; ++i) read_preference((enum preference)i);
     _Static_assert(sizeof launcher_icons == STYLES * 65536 &&
                    sizeof launch_displays == STYLES * 65536, "One icon and splash per style");

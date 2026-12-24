@@ -181,7 +181,7 @@ static void tools_test(void)
     assert(!audio_enabled && !values[6] && strstr(texts[5], "4x"));
     buttons = 0;
     advance(4);
-    assert(audio_enabled && !values[6] && !values[4]);
+    assert(audio_enabled && !values[6] && values[4] == 3 && !strcmp(texts[5], " "));
     tap(PHONE_PAD_R3);
     tap(PHONE_PAD_CROSS);
     assert(strstr(texts[1], "again"));
@@ -315,9 +315,52 @@ static void upstream_exit(int destination)
     assert(requested == -1);
     buttons = 0;
     advance(4);
-    assert(requested == destination && !audio_enabled);
+    assert(requested == destination && !audio_enabled && values[4] != 3);
     app_event(PHONE_EV_PAGE(destination));
     requested = -1;
+}
+
+static void check_control_lock(int initial)
+{
+    capabilities = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE_PAGE | PH_CAP_PAD | PH_CAP_AUDIO | PH_CAP_OPTIONS;
+    shown = pad_available = 1;
+    app_event(PHONE_EV_PAGE(8));
+    assert((values[2] < 4) == initial && values[4] == 0);
+    app_event(initial ? EV_DIGAMMA_LOCK : PHONE_EV_LEFT | EV_DIGAMMA_LOCK);
+    const int locked = !initial;
+    assert((values[2] < 4) == locked && volume == 50 && !audio_enabled);
+    app_event(PHONE_EV_PAGE(0));
+    app_event(PHONE_EV_PAGE(4));
+    upstream_start(0);
+    advance(24);
+    assert((values[4] == 3) == locked && audio_enabled && pictures && pcm_batches);
+    for (int i = 0; i < 4; ++i) {
+        tap(PHONE_PAD_UP << i);
+        tap(PHONE_PAD_TRIANGLE << i);
+        assert((values[4] == 3) == locked && requested == -1 && audio_enabled);
+    }
+    app_event(EV_DIGAMMA_LOCK); /* A stale menu event can't change the preference. */
+    buttons = edges = PHONE_PAD_L3;
+    advance(5);
+    assert(!audio_enabled && (values[4] == 3) == locked && strstr(texts[5], "x"));
+    buttons = 0;
+    advance(5);
+    tap(PHONE_PAD_R3);
+    assert(values[6] == 2 && (values[4] == 3) == locked);
+    tap(PHONE_PAD_DOWN);
+    assert(values[0] == 2 && (values[4] == 3) == locked);
+    tap(PHONE_PAD_TRIANGLE);
+    assert(audio_enabled && (values[4] == 3) == locked);
+    shown = 0;
+    app_event(PHONE_EV_HIDDEN);
+    assert(values[4] != 3 && !audio_enabled);
+    shown = 1;
+    advance(12);
+    assert(audio_enabled && (values[4] == 3) == locked);
+    upstream_exit(4);
+    app_event(PHONE_EV_PAGE(8));
+    assert((values[2] < 4) == locked && values[4] == 0);
+    printf("Control lock %s, gameplay, Game tools, hide, return and exit passed.\n", locked ? "on" : "off");
 }
 
 static void upstream_sound_settings(void)
@@ -384,6 +427,10 @@ int main(int argc, char **argv)
     }
     check_launch();
     assert(wallpaper_updates && shell_tiles == (1u << (PIC_WALLPAPER - PIC_SHELL0)) - 1);
+    if (!strcmp(mode, "lock-on") || !strcmp(mode, "lock-off")) {
+        check_control_lock(!strcmp(mode, "lock-on"));
+        return 0;
+    }
     if (!strncmp(mode, "upgrade-", 8)) {
         /* 0.2.8 offers the mixer before Options capture was introduced.
          * Old FruityMusic preferences must not change the selected route. */
@@ -423,7 +470,7 @@ int main(int argc, char **argv)
         accelerator = edges = PHONE_PAD_R2;
         app_event(PHONE_EV_PAGE(1));
         advance(100);
-        assert(pictures && audio_enabled && strstr(texts[0], ".gbc"));
+        assert(pictures && audio_enabled && strstr(texts[0], ".gbc") && values[4] == 3);
         assert(values[2] == 115 && !values[6] && ps5_state_exists(3));
         app_event(PHONE_EV_PAGE(0));
         assert(values[6] == VICE_PINK_DARK);

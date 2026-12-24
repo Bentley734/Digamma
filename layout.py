@@ -33,6 +33,7 @@ SURFACE = "COLOR_GRAY_XDARK"
 ACCENT = "COLOR_VALUE_POSITIVE"
 BLACK = "COLOR_PURE_BLACK"
 SPLASH = 2  # Notice field is normally 0 or 1.
+LOCKED = 3  # Play still gets the raw pad feed through phone_pad_state.
 
 def show_when(widget, path, value, op=None):
     widget[3].insert(2, ui.bind_if("Visible", path, value, op))
@@ -66,7 +67,7 @@ def page_tile(name, page, width, height, children, *, primary=False, highlighted
                  binding=ui.focus_binding() if highlighted else None),
          ui.panel("TileInterior", face, ui.FILL(m=(8, 8, 8, 8)))],
         ui.LP(width, height), ui.page_link(page),
-        binding=ui.enabled_if((ui.INT(4), SPLASH, "NOT_EQUAL")),
+        binding=ui.enabled_if((ui.INT(4), SPLASH, "LESS")),
     )
 
 
@@ -187,6 +188,15 @@ class DigammaLayout(App):
 
         # The gameplay canvas spans both grid rows. Menu pages keep the SDK scrolling content.
         grid = named(tree, "GRD_Content")
+        # The SDK leaves a raycast navigator above the live picture. Turn
+        # that off together with the scroll viewers while Play owns input.
+        gate = "BehaviorSet.Behaviors.navigable.Enabled"
+        grid[3].insert(grid[3].index(kid(grid, "Name")),
+                       ui.bind_if(gate, ui.INT(4), LOCKED, "NOT_EQUAL"))
+        for page in (0, FIRST_LIBRARY_PAGE, SETTINGS_PAGE):
+            viewer = named(tree, f"SV_Options_P{page}")
+            links = kid(kid(viewer, "BindingSet"), "LinkRequests")[3]
+            links.append(ui.bool_link(gate, ui.INT(4), LOCKED, "NOT_EQUAL"))
         children = kid(grid, "Children")[3]
         children[:] = [
             element for element in children
@@ -206,9 +216,9 @@ class DigammaLayout(App):
 
 OUTPUT = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else Path("build")
 app = DigammaLayout(
-    name="Digamma", slug="digamma", glyph="audio_play", icon=launcher_png(OUTPUT), version="0.4.18",
+    name="Digamma", slug="digamma", glyph="audio_play", icon=launcher_png(OUTPUT), version="0.4.19",
     header_color=INK, description="Game Boy, GBA, NES, SNES and Genesis games on the iFruit phone",
-    changes="Smoother game audio during brief stalls. Fewer repeat skin transfers and better timing for Quick Resume saves.",
+    changes="Control lock turns off Digamma's phone menu navigation during gameplay. Change it in Settings under Buttons.",
     parents={PLAY_PAGE: ui.UP, SETTINGS_PAGE: 0}, keep_circle=(PLAY_PAGE,),
 )
 
@@ -244,25 +254,35 @@ def system_tile(index):
 def settings_row(event, button):
     # The phone steps between navigable groups. Give each control its own
     # group and release Left/Right as soon as the Settings page loses focus.
-    button[3].insert(button[3].index(kid(button, "Name")),
-                     ui.bind_if("BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE(), SETTINGS_PAGE))
+    button[3].insert(button[3].index(kid(button, "Name")), ui.merge(
+        ui.bind_if("BehaviorSet.Behaviors.adjust.Enabled", ui.FPAGE(), SETTINGS_PAGE),
+        ui.bind_if("BehaviorSet.Behaviors.selectable.Enabled", ui.FPAGE(), SETTINGS_PAGE)))
     return ui.stack("Nav_" + event, [button], ui.LP(ha="HALIGN_CENTER"),
                     padding=0, behaviors=[ui.nav(None)])
 
 
 def setting(event, title, slot):
+    def value(name, label, binding):
+        return ui.label(name, label, lp=box(281, 6, 340, 46), color=MUTED, size=34,
+                        halign="RIGHT", ellipsis=True, binding=binding)
+
+    if event == "DIGAMMA_LOCK":
+        # Slot 2 contains the preview shape plus 4 when unlocked.
+        labels = [value("LockOn", "On", ui.bind_if("Visible", ui.INT(2), 4, "LESS")),
+                  value("LockOff", "Off", ui.bind_if("Visible", ui.INT(2), 4, "GREATER_EQUAL"))]
+    else:
+        labels = [value("SettingValue", " ", ui.bind_text(ui.TEXT(slot)))]
     button = ui.panel("BTN_" + event, [
         ui.rect("SettingFocus", style="WIDGET_FOCUS_ADORNMENT", radius=24,
                 binding=ui.focus_binding()),
         ui.panel("SettingBody", surface("Setting", [
-            ui.label("SettingTitle", title, HEADING, lp=box(32, 11, 243, 46), color=INK, size=34,
+            ui.label("SettingTitle", title, HEADING, lp=box(32, 6, 243, 46), color=INK, size=34,
                      halign="LEFT", fit=True),
-            ui.label("SettingValue", " ", lp=box(281, 11, 340, 46), color=MUTED, size=34,
-                     halign="RIGHT", ellipsis=True, binding=ui.bind_text(ui.TEXT(slot))),
-            ui.label("StepArrows", "‹   ›", HEADING, lp=box(642, 5, 74, 56), color=BLUE,
+            *labels,
+            ui.label("StepArrows", "‹   ›", HEADING, lp=box(642, 1, 74, 56), color=BLUE,
                      size=41, halign="RIGHT", fit=True),
         ], ui.INT(6), radius=17), ui.FILL(m=(7, 7, 7, 7))),
-    ], ui.LP(WIDTH, 82, ha="HALIGN_CENTER"),
+    ], ui.LP(WIDTH, 72, ha="HALIGN_CENTER"),
         [ui.focusable(), ui.selectable(ui.event(event)), ui.adjustable(event)])
     return settings_row(event, button)
 
@@ -317,10 +337,18 @@ def notice(name):
     )
 
 
+def menu_action(event, width, height, content):
+    # The tapped cartridge can still have focus when the live page opens.
+    button = menu_button(event, width, height, content)
+    button[3].insert(button[3].index(kid(button, "Name")),
+                     ui.bind_if("BehaviorSet.Behaviors.selectable.Enabled", ui.INT(4), LOCKED, "NOT_EQUAL"))
+    return button
+
+
 def action(event, title, width, height):
     labels = [ui.label("ActionTitle", title, HEADING, lp=ui.CENTER(width - 40, 40), color=INK,
                        size=35, fit=True, halign="CENTER")]
-    return menu_button("DIGAMMA_" + event, width, height, surface("Action", labels, ui.INT(6)))
+    return menu_action("DIGAMMA_" + event, width, height, surface("Action", labels, ui.INT(6)))
 
 
 @app.screen
@@ -358,6 +386,7 @@ def settings_page():
         setting("DIGAMMA_SCALING", "Scale", 1),
         setting("DIGAMMA_OUTPUT", "Video", 2),
         setting("DIGAMMA_BUTTONS", "Buttons", 3),
+        setting("DIGAMMA_LOCK", "Control lock", None),
         setting("DIGAMMA_SPEED", "Fast-forward", 8),
         setting("DIGAMMA_FAST_KEY", "L3", 6),
         setting("DIGAMMA_AUDIO", "Sound", 4),
@@ -374,7 +403,7 @@ def cartridge(index):
         ui.rect("CartridgeLabel", INK, radius=3, lp=box(37, 32, 37, 26)),
         ui.rect("CartridgePins", INK, radius=2, lp=box(44, 70, 23, 4)),
     ])
-    item = menu_button(f"DIGAMMA_CART{index}", WIDTH, 122, game)
+    item = menu_action(f"DIGAMMA_CART{index}", WIDTH, 122, game)
     return show_when(row(f"CartridgeRow{index}", item), ui.INT(0), index + 1, "GREATER_EQUAL")
 
 

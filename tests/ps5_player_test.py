@@ -52,6 +52,14 @@ def main():
             icon.write_text(invalid)
             run(player, scratch, "cold-art-5-0")
         print("All 72 Digamma icon and splash choices passed startup, menu changes and exit.")
+    with TemporaryDirectory(dir=out) as scratch:
+        shutil.copytree(roms, Path(scratch) / "roms")
+        lock = Path(scratch) / "control-lock"
+        for initial in ("on", "off", "on"):
+            run(player, scratch, f"lock-{initial}")
+            assert lock.read_text() == ("0" if initial == "on" else "1")
+        lock.write_text("invalid")
+        run(player, scratch, "lock-on")
     for old_profile in (2, 3):
         with TemporaryDirectory(dir=out) as scratch:
             shutil.copytree(roms, Path(scratch) / "roms")
